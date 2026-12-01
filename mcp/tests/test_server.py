@@ -49,8 +49,21 @@ def test_read_tools_skip_undo(calls):
     assert server.get_drawing_info(7) == {"x": 1, "dwgname": "A.dwg"}
     server.get_selection()
     server.run_snippet("dem-block")
-    assert calls[0]["code"] == "(cc:drawing-info 7)" and calls[1]["code"] == "(cc:selection 50)"
-    assert [c["undo"] for c in calls] == [False, False, False]
+    r = server.read_lisp("(+ 1 2)")
+    assert calls[0]["code"] == '(cc:drawing-info 7 0 "*")' and calls[1]["code"] == "(cc:selection 50)"
+    assert [c["undo"] for c in calls] == [False, False, False, False]
+    assert r == {"result": {"x": 1}, "logs": [], "dwgname": "A.dwg", "ms": 3}
+
+
+def test_drawing_info_match_is_escaped(calls):
+    """C03 #6: match đi vào LISP qua lisp_literal — dấu nháy không phá được chuỗi."""
+    server.get_drawing_info(10, 20, 'A-*"x')
+    assert calls[0]["code"] == '(cc:drawing-info 10 20 "A-*\\"x")'
+
+
+def test_read_lisp_description():
+    desc = tool_desc("read_lisp")
+    assert "chỉ đọc" in desc.lower() and "(cc:text" in desc and "(cc:obj" in desc
 
 
 def test_run_snippet_rejects_bad_name(calls):
@@ -78,4 +91,5 @@ def test_screenshot_minimized(monkeypatch):
 def test_settings_gate():
     s = json.loads((b.REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]
     assert "mcp__autocad__run_lisp" in s["ask"] and "mcp__autocad__run_lisp" not in s["allow"]
+    assert "mcp__autocad__read_lisp" in s["ask"] and "mcp__autocad__read_lisp" not in s["allow"]
     assert "mcp__autocad__run_snippet" in s["allow"]

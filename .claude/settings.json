@@ -8,7 +8,8 @@
       "mcp__autocad__run_snippet"
     ],
     "ask": [
-      "mcp__autocad__run_lisp"
+      "mcp__autocad__run_lisp",
+      "mcp__autocad__read_lisp"
     ]
   }
 }

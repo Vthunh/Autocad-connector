@@ -249,14 +249,23 @@ TEXT = "(entmakex '((0 . \"TEXT\") (8 . \"0\") (10 0.0 0.0 0.0) (40 . 250.0) (1 
 def test_drawing_info_lists_and_limit(inst):
     line_a = "(entmakex '((0 . \"LINE\") (8 . \"CC-TEST-A\") (10 0.0 0.0 0.0) (11 100.0 0.0 0.0)))"
     run_ok(inst, f"{LAYER.format('CC-TEST-A')} {LAYER.format('CC-TEST-B')} {line_a} {line_a} {TEXT}")
-    info = run_ok(inst, "(cc:drawing-info 1)", undo=False)["result"]
+    info = run_ok(inst, '(cc:drawing-info 1 0 "*")', undo=False)["result"]
     assert info["layers"]["total"] >= 3 and len(info["layers"]["items"]) == 1
     assert info["counts"] == {"LINE": 2, "TEXT": 1}
     assert info["insunits"] == 4 and info["dwgname"].endswith(".dwg")
     layer = info["layers"]["items"][0]
     assert set(layer) == {"name", "color", "linetype", "on", "frozen", "locked"} and layer["frozen"] is False
-    for key in ("blocks", "textstyles", "dimstyles", "layouts"):
+    for key in ("blocks", "textstyles", "dimstyles", "layouts", "xrefs"):
         assert "total" in info[key], key
+
+
+def test_drawing_info_offset_match(inst):
+    """C03 #6: lọc theo tên (wcmatch, không phân biệt hoa thường) và lật trang; total tính sau lọc."""
+    run_ok(inst, f"{LAYER.format('CC-TEST-A')} {LAYER.format('CC-TEST-B')}")
+    info = run_ok(inst, '(cc:drawing-info 50 0 "cc-test-*")', undo=False)["result"]
+    assert [l["name"] for l in info["layers"]["items"]] == ["CC-TEST-A", "CC-TEST-B"] and info["layers"]["total"] == 2
+    page2 = run_ok(inst, '(cc:drawing-info 1 1 "cc-test-*")', undo=False)["result"]["layers"]
+    assert page2["total"] == 2 and [l["name"] for l in page2["items"]] == ["CC-TEST-B"]
 
 
 def test_selection(inst):

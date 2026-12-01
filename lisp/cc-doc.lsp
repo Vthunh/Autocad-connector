@@ -6,8 +6,15 @@
     (setq out (cons (car lst) out) lst (cdr lst) n (1- n)))
   (reverse out))
 
-(defun cc:-capped (lst limit)
-  (cc:obj (list (cons "total" (length lst)) (cons "items" (cc:-take lst limit)))))
+(defun cc:-drop (lst n)
+  (while (and lst (> n 0)) (setq lst (cdr lst) n (1- n)))
+  lst)
+
+;; total là tổng SAU lọc; offset/limit để lật trang khi bản vẽ có hàng trăm layer
+(defun cc:-capped (lst limit offset)
+  (cc:obj (list (cons "total" (length lst)) (cons "items" (cc:-take (cc:-drop lst offset) limit)))))
+
+(defun cc:-match-p (name) (wcmatch (strcase name) (strcase cc:*match*))) ; cc:*match* do cc:drawing-info đặt
 
 (defun cc:-table (tbl fn / d out x)
   (setq d (tblnext tbl T))
@@ -16,13 +23,24 @@
     (setq d (tblnext tbl)))
   (reverse out))
 
-(defun cc:-name (d) (cdr (assoc 2 d)))
+(defun cc:-name (d) (if (cc:-match-p (cdr (assoc 2 d))) (cdr (assoc 2 d))))
 
 (defun cc:-layer (d / c f)
   (setq c (cdr (assoc 62 d)) f (cdr (assoc 70 d)))
-  (cc:obj (list (cons "name" (cdr (assoc 2 d))) (cons "color" (abs c)) (cons "linetype" (cdr (assoc 6 d)))
-                (cons "on" (cc:bool (> c 0))) (cons "frozen" (cc:bool (= 1 (logand 1 f))))
-                (cons "locked" (cc:bool (= 4 (logand 4 f)))))))
+  (if (cc:-match-p (cdr (assoc 2 d)))
+    (cc:obj (list (cons "name" (cdr (assoc 2 d))) (cons "color" (abs c)) (cons "linetype" (cdr (assoc 6 d)))
+                  (cons "on" (cc:bool (> c 0))) (cons "frozen" (cc:bool (= 1 (logand 1 f))))
+                  (cons "locked" (cc:bool (= 4 (logand 4 f))))))))
+
+(defun cc:-block (d) ; bỏ block ẩn danh (*U, *D…) và xref (cờ 4: đã liệt kê riêng ở xrefs)
+  (if (and (/= "*" (substr (cdr (assoc 2 d)) 1 1)) (= 0 (logand 4 (cdr (assoc 70 d)))))
+    (cc:-name d)))
+
+(defun cc:-xref (d / f)
+  (setq f (cdr (assoc 70 d)))
+  (if (and (= 4 (logand 4 f)) (cc:-match-p (cdr (assoc 2 d))))
+    (cc:obj (list (cons "name" (cdr (assoc 2 d))) (cons "path" (cdr (assoc 1 d)))
+                  (cons "resolved" (cc:bool (= 32 (logand 32 f))))))))
 
 (defun cc:-counts (/ ss i ty p out)
   (if (setq ss (ssget "_X" '((410 . "Model"))))
@@ -33,8 +51,9 @@
         (setq out (cons (cons ty 1) out)))))
   (cc:obj out))
 
-;;; (cc:drawing-info limit) -> object : dwgname, path, titled, modified, insunits, measurement, extmin, extmax, counts (loại→số, model space), layers/blocks/textstyles/dimstyles/layouts {total, items}
-(defun cc:drawing-info (limit)
+;;; (cc:drawing-info limit offset match) -> object : dwgname, path, titled, modified, insunits, measurement, extmin, extmax, counts (loại→số, model space), layers/blocks/xrefs/textstyles/dimstyles/layouts {total, items}; match = mẫu wcmatch không phân biệt hoa thường ("*" = tất cả), total tính sau lọc
+(defun cc:drawing-info (limit offset match)
+  (setq cc:*match* match)
   (cc:obj (list
     (cons "dwgname" (getvar "DWGNAME"))
     (cons "path" (strcat (getvar "DWGPREFIX") (getvar "DWGNAME")))
@@ -45,11 +64,12 @@
     (cons "extmin" (getvar "EXTMIN"))
     (cons "extmax" (getvar "EXTMAX"))
     (cons "counts" (cc:-counts))
-    (cons "layers" (cc:-capped (cc:-table "LAYER" 'cc:-layer) limit))
-    (cons "blocks" (cc:-capped (cc:-table "BLOCK" '(lambda (d) (if (/= "*" (substr (cc:-name d) 1 1)) (cc:-name d)))) limit))
-    (cons "textstyles" (cc:-capped (cc:-table "STYLE" '(lambda (d) (if (/= "" (cc:-name d)) (cc:-name d)))) limit))
-    (cons "dimstyles" (cc:-capped (cc:-table "DIMSTYLE" 'cc:-name) limit))
-    (cons "layouts" (cc:-capped (layoutlist) limit)))))
+    (cons "layers" (cc:-capped (cc:-table "LAYER" 'cc:-layer) limit offset))
+    (cons "blocks" (cc:-capped (cc:-table "BLOCK" 'cc:-block) limit offset))
+    (cons "xrefs" (cc:-capped (cc:-table "BLOCK" 'cc:-xref) limit offset))
+    (cons "textstyles" (cc:-capped (cc:-table "STYLE" '(lambda (d) (if (/= "" (cdr (assoc 2 d))) (cc:-name d)))) limit offset))
+    (cons "dimstyles" (cc:-capped (cc:-table "DIMSTYLE" 'cc:-name) limit offset))
+    (cons "layouts" (cc:-capped (vl-remove-if-not 'cc:-match-p (layoutlist)) limit offset)))))
 
 ;;; ---------- chữ ----------
 
