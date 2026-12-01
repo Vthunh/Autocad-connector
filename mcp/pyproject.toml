@@ -1,0 +1,14 @@
+[project]
+name = "autocad-connector-mcp"
+version = "0.1.0"
+description = "MCP server cho Claude đọc và vẽ trên bản vẽ AutoCAD LT đang mở"
+requires-python = ">=3.10"
+dependencies = ["mcp>=2.3,<3", "pillow>=11"]  # 2.x đổi FastMCP thành MCPServer
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+markers = ["lt: cần AutoCAD LT thật (chạy qua scripts/check.ps1)"]
+addopts = "-m 'not lt'"
