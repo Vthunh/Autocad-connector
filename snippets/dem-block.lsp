@@ -10,4 +10,4 @@
                out (if (setq p (assoc n out))
                      (subst (cons n (1+ (cdr p))) p out)
                      (cons (cons n 1) out))))))
-   (list (cons "names" (length out)) (cons "refs" refs) (cons "blocks" (cc:-take out 50)))))
+   (cc:obj (list (cons "names" (length out)) (cons "refs" refs) (cons "blocks" (cc:obj (cc:-take out 50)))))))

@@ -38,13 +38,16 @@
 (defun cc:-join (lst) ; một lần strcat thay vì nối dần (O(n²))
   (if lst (apply 'strcat (cdr (apply 'append (mapcar '(lambda (e) (list "," e)) lst)))) ""))
 
-(defun cc:-obj-p (x)
-  (vl-every '(lambda (e) (and (= (type e) 'LIST) (= (type (car e)) 'STR))) x))
+;;; (cc:obj alist) -> object : (cc:obj (list (cons "k" v) ...)) ra JSON object {"k": v}; MỌI list khác ra mảng
+;; Đánh dấu rõ thay vì đoán: đoán «mọi phần tử mở đầu bằng chuỗi = object» từng nuốt mất dữ liệu (khoá trùng).
+(defun cc:obj (alist) (cons 'cc:-obj alist))
+
+(defun cc:-key (k) (cc:-str (if (= (type k) 'STR) k (vl-princ-to-string k))))
 
 ;;; (cc:bool x) -> T | :vlax-false : giá trị đúng/sai ra JSON true/false (nil thì ra null)
 (defun cc:bool (x) (if x T :vlax-false))
 
-;;; (cc:json x) -> string : giá trị LISP thành JSON. nil→null, T→true, alist khoá chuỗi→object, list khác→mảng, ename/vla-object→handle
+;;; (cc:json x) -> string : giá trị LISP thành JSON. nil→null, T→true, (cc:obj ...)→object, list và cặp chấm→mảng, ename/vla-object→handle
 (defun cc:json (x / ty h)
   (setq ty (type x))
   (cond
@@ -62,9 +65,9 @@
                 h)))
     ((= ty 'LIST)
      (cond
+       ((eq (car x) 'cc:-obj)
+        (strcat "{" (cc:-join (mapcar '(lambda (e) (strcat (cc:-key (car e)) ":" (cc:json (cdr e)))) (cdr x))) "}"))
        ((not (vl-list-length x)) (strcat "[" (cc:json (car x)) "," (cc:json (cdr x)) "]")) ; cặp chấm
-       ((cc:-obj-p x)
-        (strcat "{" (cc:-join (mapcar '(lambda (e) (strcat (cc:-str (car e)) ":" (cc:json (cdr e)))) x)) "}"))
        (T (strcat "[" (cc:-join (mapcar 'cc:json x)) "]"))))
     (T (cc:-str (vl-princ-to-string x)))))
 
@@ -93,11 +96,12 @@
 
 ;;; (cc:hello) -> object : protocol, version, product, acadver, program, dwgname, dwgprefix, insunits, measurement
 (defun cc:hello ()
-  (list (cons "protocol" cc:*protocol*) (cons "version" cc:*version*)
-        (cons "product" (getvar "PRODUCT")) (cons "acadver" (getvar "ACADVER"))
-        (cons "program" (getvar "PROGRAM")) (cons "dwgname" (getvar "DWGNAME"))
-        (cons "dwgprefix" (getvar "DWGPREFIX")) (cons "insunits" (getvar "INSUNITS"))
-        (cons "measurement" (getvar "MEASUREMENT"))))
+  (cc:obj
+    (list (cons "protocol" cc:*protocol*) (cons "version" cc:*version*)
+          (cons "product" (getvar "PRODUCT")) (cons "acadver" (getvar "ACADVER"))
+          (cons "program" (getvar "PROGRAM")) (cons "dwgname" (getvar "DWGNAME"))
+          (cons "dwgprefix" (getvar "DWGPREFIX")) (cons "insunits" (getvar "INSUNITS"))
+          (cons "measurement" (getvar "MEASUREMENT")))))
 
 ;;; ---------- chạy job ----------
 
@@ -107,19 +111,20 @@
                    (cons "version" cc:*version*) (cons "product" (getvar "PRODUCT"))
                    (cons "dwgname" (getvar "DWGNAME"))))
   ;; dựng JSON trước khi mở file: cc:json lỗi thì vẫn trả lời được, không để Python chờ tới TIMEOUT
-  (if (vl-catch-all-error-p (setq txt (vl-catch-all-apply 'cc:json (list (append head fields)))))
-    (setq txt (cc:json (append head (list (cons "ok" nil)
-                                          (list "error" (cons "code" "BAD_RESULT")
-                                                (cons "message" (strcat "Không chuyển được kết quả sang JSON: "
-                                                                        (vl-catch-all-error-message txt)))))))))
+  (if (vl-catch-all-error-p (setq txt (vl-catch-all-apply 'cc:json (list (cc:obj (append head fields))))))
+    (setq txt (cc:json (cc:obj (append head (list (cons "ok" nil)
+                                                  (cc:-err "BAD_RESULT" (strcat "Không chuyển được kết quả sang JSON: "
+                                                                                (vl-catch-all-error-message txt)))))))))
   (setq f (open tmp "w" "utf8"))
   (write-line txt f)
   (close f)
   (if (findfile out) (vl-file-delete out))
   (vl-file-rename tmp out)) ; Python chỉ thấy file .json khi đã ghi xong
 
+(defun cc:-err (code msg) (cons "error" (cc:obj (list (cons "code" code) (cons "message" msg)))))
+
 (defun cc:-error-reply (base code msg)
-  (cc:-reply base (list (cons "ok" nil) (list "error" (cons "code" code) (cons "message" msg)))))
+  (cc:-reply base (list (cons "ok" nil) (cc:-err code msg))))
 
 ;; *error* thay vl-catch-all-apply: sau (command ...) vl-catch-all-apply nuốt lỗi (đo M6c)
 ;; Không đổi sysvar nào (CMDECHO...) quanh nhóm undo: setvar ngoài nhóm thành bản ghi undo riêng,

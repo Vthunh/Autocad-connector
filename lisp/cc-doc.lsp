@@ -7,7 +7,7 @@
   (reverse out))
 
 (defun cc:-capped (lst limit)
-  (list (cons "total" (length lst)) (cons "items" (cc:-take lst limit))))
+  (cc:obj (list (cons "total" (length lst)) (cons "items" (cc:-take lst limit)))))
 
 (defun cc:-table (tbl fn / d out x)
   (setq d (tblnext tbl T))
@@ -20,9 +20,9 @@
 
 (defun cc:-layer (d / c f)
   (setq c (cdr (assoc 62 d)) f (cdr (assoc 70 d)))
-  (list (cons "name" (cdr (assoc 2 d))) (cons "color" (abs c)) (cons "linetype" (cdr (assoc 6 d)))
-        (cons "on" (cc:bool (> c 0))) (cons "frozen" (cc:bool (= 1 (logand 1 f))))
-        (cons "locked" (cc:bool (= 4 (logand 4 f))))))
+  (cc:obj (list (cons "name" (cdr (assoc 2 d))) (cons "color" (abs c)) (cons "linetype" (cdr (assoc 6 d)))
+                (cons "on" (cc:bool (> c 0))) (cons "frozen" (cc:bool (= 1 (logand 1 f))))
+                (cons "locked" (cc:bool (= 4 (logand 4 f)))))))
 
 (defun cc:-counts (/ ss i ty p out)
   (if (setq ss (ssget "_X" '((410 . "Model"))))
@@ -31,11 +31,11 @@
       (if (setq p (assoc ty out))
         (setq out (subst (cons ty (1+ (cdr p))) p out))
         (setq out (cons (cons ty 1) out)))))
-  out)
+  (cc:obj out))
 
 ;;; (cc:drawing-info limit) -> object : dwgname, path, titled, modified, insunits, measurement, extmin, extmax, counts (loại→số, model space), layers/blocks/textstyles/dimstyles/layouts {total, items}
 (defun cc:drawing-info (limit)
-  (list
+  (cc:obj (list
     (cons "dwgname" (getvar "DWGNAME"))
     (cons "path" (strcat (getvar "DWGPREFIX") (getvar "DWGNAME")))
     (cons "titled" (cc:bool (= 1 (getvar "DWGTITLED"))))
@@ -49,7 +49,7 @@
     (cons "blocks" (cc:-capped (cc:-table "BLOCK" '(lambda (d) (if (/= "*" (substr (cc:-name d) 1 1)) (cc:-name d)))) limit))
     (cons "textstyles" (cc:-capped (cc:-table "STYLE" '(lambda (d) (if (/= "" (cc:-name d)) (cc:-name d)))) limit))
     (cons "dimstyles" (cc:-capped (cc:-table "DIMSTYLE" 'cc:-name) limit))
-    (cons "layouts" (cc:-capped (layoutlist) limit))))
+    (cons "layouts" (cc:-capped (layoutlist) limit)))))
 
 ;;; ---------- selection ----------
 
@@ -62,11 +62,11 @@
   (setq n (entnext e))
   (while (and n (= "ATTRIB" (cdr (assoc 0 (setq d (entget n))))))
     (setq out (cons (cons (cdr (assoc 2 d)) (cdr (assoc 1 d))) out) n (entnext n)))
-  (reverse out))
+  (cc:obj (reverse out)))
 
 (defun cc:-ent-info (e / d ty c o)
   (setq d (entget e) ty (cdr (assoc 0 d)) c (cdr (assoc 62 d)))
-  (append
+  (cc:obj (append
     (list (cons "type" ty) (cons "handle" (cdr (assoc 5 d))) (cons "layer" (cdr (assoc 8 d)))
           (cons "color" (if (and c (/= c 256)) c "BYLAYER")) (cons "bbox" (cc:-bbox e)))
     (cond
@@ -78,13 +78,13 @@
       ((= ty "LWPOLYLINE")
        (setq o (vlax-ename->vla-object e))
        (list (cons "closed" (cc:bool (= 1 (logand 1 (cdr (assoc 70 d))))))
-             (cons "length" (vla-get-Length o)) (cons "area" (vla-get-Area o)))))))
+             (cons "length" (vla-get-Length o)) (cons "area" (vla-get-Area o))))))))
 
 ;;; (cc:selection limit) -> object : {total, items} các đối tượng chủ đang chọn — type, handle, layer, color, bbox; thêm text / block+attributes / measurement / closed+length+area tuỳ loại
 (defun cc:selection (limit / ss n i out)
   (setq ss (ssget "_I") n (if ss (sslength ss) 0) i 0)
   (while (< i (min n limit))
     (setq out (cons (cc:-ent-info (ssname ss i)) out) i (1+ i)))
-  (list (cons "total" n) (cons "items" (reverse out))))
+  (cc:obj (list (cons "total" n) (cons "items" (reverse out)))))
 
 (princ)

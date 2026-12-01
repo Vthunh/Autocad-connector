@@ -55,8 +55,20 @@ def test_hello(inst):
 
 
 def test_json_types(inst):
-    code = r"""(list (cons "i" 1) (cons "r" 1.5) (cons "s" "Phòng \"ngủ\" \\ x") (cons "t" T) (cons "n" nil) (cons "p" '(1.0 2.0 0.0)))"""
+    code = r"""(cc:obj (list (cons "i" 1) (cons "r" 1.5) (cons "s" "Phòng \"ngủ\" \\ x") (cons "t" T) (cons "n" nil) (cons "p" '(1.0 2.0 0.0))))"""
     assert run_ok(inst, code)["result"] == {"i": 1, "r": 1.5, "s": 'Phòng "ngủ" \\ x', "t": True, "n": None, "p": [1.0, 2.0, 0.0]}
+
+
+def test_string_led_lists_stay_arrays(inst):
+    """C03 #1: list mở đầu bằng chuỗi từng bị đoán thành object, khoá trùng bị nuốt (24 text còn 2)."""
+    code = '(list (list "TEXT" "a") (list "TEXT" "b") (list "MTEXT" "c"))'
+    assert run_ok(inst, code)["result"] == [["TEXT", "a"], ["TEXT", "b"], ["MTEXT", "c"]]
+    assert run_ok(inst, "(list (cons \"k\" 1))")["result"] == [["k", 1]]  # cặp chấm → mảng 2 phần tử
+
+
+def test_obj_nested(inst):
+    code = '(cc:obj (list (cons "a" (cc:obj (list (cons "b" 2)))) (cons "l" (list (cc:obj (list (cons "x" 1))) (cc:obj nil)))))'
+    assert run_ok(inst, code)["result"] == {"a": {"b": 2}, "l": [{"x": 1}, {}]}
 
 
 def test_ename_becomes_handle(inst):
@@ -158,7 +170,7 @@ def test_reads_comments_quotes_unicode(inst):
 
 
 def test_bool_is_json_false(inst):
-    assert run_ok(inst, '(list (cons "y" (cc:bool 1)) (cons "n" (cc:bool nil)))')["result"] == {"y": True, "n": False}
+    assert run_ok(inst, '(cc:obj (list (cons "y" (cc:bool 1)) (cons "n" (cc:bool nil))))')["result"] == {"y": True, "n": False}
 
 
 # ---- Đọc bản vẽ (Task 5) ----

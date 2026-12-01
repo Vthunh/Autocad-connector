@@ -1,6 +1,6 @@
 # Plan: C03 đọc cho đúng (from đọc thử bản vẽ thật 2026-12-02)
 
-Status: draft (2026-12-02). Change nhỏ: giao thức job/kết quả không đổi (các trường của trả lời giữ nguyên),
+Status: accepted (2026-12-02). Change nhỏ: giao thức job/kết quả không đổi (các trường của trả lời giữ nguyên),
 thêm một tool **chỉ đọc**. Nguồn: đọc thử `2026.04.14_HP2.dwg` trên LT 2027 (80 layer, 203 dim, 59 block
 động, 3 table, 11 multileader, 49 hatch, 1 xref). Chủ chọn **(a) object phải đánh dấu rõ** cho lỗi #1.
 
