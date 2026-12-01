@@ -1,6 +1,6 @@
 # Spec: Claude đọc và vẽ trực tiếp trên bản vẽ AutoCAD LT đang mở (từ intent.md 2026-12-02)
 
-Status: draft, chờ chủ duyệt bản đã ghi quyết định (2026-12-02). Reviewed by: vthunh. Skills in force: claude-sdlc-by-anthropic, superpowers:brainstorming.
+Status: accepted (2026-12-02). Reviewed by: vthunh. Skills in force: claude-sdlc-by-anthropic, superpowers:brainstorming.
 
 ## Approaches (đã chọn trong trao đổi 2026-12-02)
 
