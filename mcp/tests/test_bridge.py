@@ -66,3 +66,136 @@ def test_busy_dialog_reports_title(wins):
 def test_palettes_not_busy(wins):
     wins["owned"][1] = [{"hwnd": 5, "title": "", "cls": "HwndWrapper[DefaultDomain;;x]"}]
     assert b.busy_dialog(1) is None
+
+
+# ---- Vòng đời job (Task 3) ----
+import json
+import re
+import threading
+import time
+
+
+def test_lisp_literal():
+    v = {"a": 1, "s": 'x"y\\z\n', "l": [1.5, True, None], "big": 2**40}
+    assert b.lisp_literal(v) == r'(("a" . 1) ("s" . "x\"y\\z\n") ("l" 1.5 T nil) ("big" . 1099511627776.0))'
+    assert b.lisp_literal({}) == "nil" and b.lisp_literal([]) == "nil" and b.lisp_literal(False) == "nil"
+
+
+def test_boot_command_loads_lisp_then_runs(monkeypatch, tmp_path):
+    lisp = tmp_path / "lisp"
+    lisp.mkdir()
+    (lisp / "connector.lsp").write_text("")
+    (lisp / "cc-doc.lsp").write_text("")
+    monkeypatch.setattr(b, "LISP_DIR", lisp)
+    cmd = b.boot_command("C:/x/jobs/abc")
+    assert cmd.index("/lisp/cc-doc.lsp\")") < cmd.index("/lisp/connector.lsp\")")
+    assert cmd.startswith('(load "') and cmd.endswith('(cc:run "C:/x/jobs/abc")\n')
+    assert "\\" not in cmd
+
+
+class FakeLT:
+    """Thay send_text: đọc <base> trong chuỗi boot rồi trả lời theo kịch bản trong thread."""
+
+    def __init__(self, scenario, payload=None):
+        self.scenario, self.payload, self.sent = scenario, payload, []
+
+    def __call__(self, hwnd, text):
+        self.sent.append(text)
+        base = re.search(r'\(cc:run "(.+?)"\)', text).group(1)
+        threading.Thread(target=self.answer, args=(base,), daemon=True).start()
+
+    def answer(self, base):
+        time.sleep(0.05)
+        job = b.Path(base + ".lsp")
+        if self.scenario == "never":
+            return
+        self.code = job.read_bytes()
+        job.unlink()  # LT đã nhận job
+        if self.scenario == "take_and_hang":
+            return
+        body = self.payload if self.scenario == "bad_json" else json.dumps(self.payload, ensure_ascii=False)
+        tmp = b.Path(base + ".json.tmp")
+        tmp.write_text(body, encoding="utf-8")
+        tmp.replace(base + ".json")
+
+
+def ok(result, **kw):
+    return {"id": "x", "ok": True, "protocol": 1, "version": "0.1.0", "product": "AutoCAD LT",
+            "dwgname": "Drawing1.dwg", "ms": 1, "logs": [], "result": result, **kw}
+
+
+@pytest.fixture
+def lt(monkeypatch, tmp_path):
+    monkeypatch.setattr(b, "JOBS_DIR", tmp_path / "jobs")
+    monkeypatch.setattr(b, "list_instances", lambda: [{"pid": 1, "hwnd": 1, "title": "LT", "busy": None, "minimized": False}])
+
+    def use(scenario, payload=None):
+        fake = FakeLT(scenario, payload)
+        monkeypatch.setattr(b, "send_text", fake)
+        return fake
+    return use
+
+
+def test_run_ok_writes_utf8_job(lt, tmp_path):
+    fake = lt("reply", ok("Phòng"))
+    r = b.run('(princ "Phòng")')
+    assert r["result"] == "Phòng" and r["dwgname"] == "Drawing1.dwg"
+    assert fake.code == '(princ "Phòng")'.encode("utf-8")
+    assert list((tmp_path / "jobs").iterdir()) == []
+
+
+def test_busy_dialog_sends_nothing(monkeypatch, lt, tmp_path):
+    fake = lt("reply", ok(1))
+    monkeypatch.setattr(b, "list_instances", lambda: [{"pid": 1, "hwnd": 1, "title": "LT", "busy": "AutoCAD LT Message", "minimized": False}])
+    with pytest.raises(b.AcadError) as e:
+        b.run("(+ 1 2)")
+    assert e.value.code == "BUSY_DIALOG" and "AutoCAD LT Message" in str(e.value)
+    assert fake.sent == [] and list((tmp_path / "jobs").glob("*")) == []
+
+
+def test_timeout_cancels_job(lt, tmp_path):
+    lt("never")
+    with pytest.raises(b.AcadError) as e:
+        b.run("(+ 1 2)", timeout=0.3)
+    assert e.value.code == "TIMEOUT" and "đã huỷ" in str(e.value)
+    assert list((tmp_path / "jobs").glob("*.lsp")) == []
+
+
+def test_timeout_after_taken(lt):
+    lt("take_and_hang")
+    with pytest.raises(b.AcadError) as e:
+        b.run("(+ 1 2)", timeout=0.3)
+    assert e.value.code == "TIMEOUT" and "không gửi lại" in str(e.value)
+
+
+def test_truncates_big_result(lt):
+    lt("reply", ok("x" * 50_000))
+    r = b.run("(big)")["result"]
+    assert r["truncated"] is True and len(r["text"]) == 20_000 and r["chars"] > 50_000
+
+
+def test_bad_json(lt):
+    lt("bad_json", '{"ok": tru')
+    with pytest.raises(b.AcadError) as e:
+        b.run("(+ 1 2)")
+    assert e.value.code == "BAD_RESULT" and '{"ok": tru' in str(e.value)
+
+
+def test_protocol_mismatch(lt):
+    lt("reply", ok(1, protocol=2))
+    with pytest.raises(b.AcadError) as e:
+        b.run("(+ 1 2)")
+    assert e.value.code == "PROTOCOL_MISMATCH"
+
+
+def test_lisp_error_passthrough(lt):
+    lt("reply", {"id": "x", "ok": False, "protocol": 1, "error": {"code": "LISP_ERROR", "message": "divide by zero"}})
+    with pytest.raises(b.AcadError) as e:
+        b.run("(/ 1 0)")
+    assert e.value.code == "LISP_ERROR" and str(e.value) == "LISP_ERROR: divide by zero"
+
+
+def test_send_failed():
+    with pytest.raises(b.AcadError) as e:
+        b.send_text(0, "x\n")
+    assert e.value.code == "SEND_FAILED"

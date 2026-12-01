@@ -2,7 +2,11 @@
 
 import ctypes
 import ctypes.wintypes as wt
+import json
 import os
+import threading
+import time
+import uuid
 from pathlib import Path
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -12,6 +16,9 @@ REPO = Path(__file__).resolve().parent.parent
 LISP_DIR = REPO / "lisp"
 JOBS_DIR = Path(os.environ.get("CC_JOBS_DIR") or Path(os.environ["LOCALAPPDATA"]) / "autocad-connector" / "jobs")
 AUTOCAD_EXES = ("acadlt.exe", "acad.exe")
+MAX_RESULT_CHARS = 20_000
+WM_COPYDATA = 0x004A
+_lock = threading.Lock()  # một job một lúc: LISP của AutoCAD không chạy lồng
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -118,3 +125,104 @@ def pick(instances: list[dict], pid: int | None) -> dict:
     if chosen is None:
         raise AcadError("PICK_PID", f"Không có AutoCAD pid {pid}. Đang mở:\n{listing}")
     return chosen
+
+
+def _lisp_str(s: str) -> str:
+    s = s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return f'"{s}"'
+
+
+def lisp_literal(value) -> str:
+    """JSON → literal dữ liệu LISP (gọi chỗ dùng tự thêm dấu ')."""
+    if value is True:
+        return "T"
+    if value is None or value is False or value == {} or value == []:
+        return "nil"
+    if isinstance(value, str):
+        return _lisp_str(value)
+    if isinstance(value, int) and -2**31 <= value <= 2**31 - 1:
+        return str(value)  # số nguyên AutoLISP là 32 bit
+    if isinstance(value, (int, float)):
+        return repr(float(value))
+    if isinstance(value, dict):
+        def pair(k, v):  # ("k" . (a b)) viết gọn thành ("k" a b), LISP đọc ra cùng cấu trúc
+            return f"({_lisp_str(str(k))} {lisp_literal(v)[1:-1]})" if isinstance(v, list) and v else f"({_lisp_str(str(k))} . {lisp_literal(v)})"
+        return "(" + " ".join(pair(k, v) for k, v in value.items()) + ")"
+    if isinstance(value, list):
+        return "(" + " ".join(lisp_literal(v) for v in value) + ")"
+    raise TypeError(f"không chuyển được {type(value).__name__} sang LISP")
+
+
+def _slash(p) -> str:
+    return str(p).replace("\\", "/")
+
+
+def boot_command(base: str) -> str:
+    """Chuỗi gõ vào dòng lệnh: nạp lại lisp/*.lsp (thư mục tin cậy) rồi chạy job <base>.lsp."""
+    loads = "".join(f'(load "{_slash(p)}")' for p in sorted(LISP_DIR.glob("*.lsp")))
+    return f'{loads}(cc:run "{_slash(base)}")\n'
+
+
+class COPYDATASTRUCT(ctypes.Structure):
+    _fields_ = [("dwData", ctypes.c_size_t), ("cbData", wt.DWORD), ("lpData", ctypes.c_void_p)]
+
+
+def send_text(hwnd: int, text: str) -> None:
+    """Gõ text vào dòng lệnh AutoCAD (WM_COPYDATA, dwData=1, UTF-16 kết thúc bằng NUL)."""
+    data = ctypes.create_unicode_buffer(text)
+    cds = COPYDATASTRUCT(1, ctypes.sizeof(data), ctypes.cast(data, ctypes.c_void_p))
+    if not user32.SendMessageW(wt.HWND(hwnd), WM_COPYDATA, 0, ctypes.byref(cds)):
+        raise AcadError("SEND_FAILED", "AutoCAD không nhận chuỗi lệnh (WM_COPYDATA trả 0)")
+
+
+def cancel(job: Path) -> bool:
+    """Huỷ job chưa được LT nhận. False nếu LT đã lấy job."""
+    try:
+        dead = job.with_suffix(".cancelled")
+        os.replace(job, dead)
+    except FileNotFoundError:
+        return False
+    dead.unlink(missing_ok=True)
+    return True
+
+
+def run(code: str, pid: int | None = None, timeout: float = 30) -> dict:
+    """Chạy code AutoLISP trong bản vẽ đang hoạt động, trả object kết quả của cc:run."""
+    with _lock:
+        inst = pick(list_instances(), pid)
+        if inst["busy"]:
+            raise AcadError("BUSY_DIALOG", f"AutoCAD đang mở hộp thoại «{inst['busy']}»; chờ chủ đóng rồi gọi lại")
+        JOBS_DIR.mkdir(parents=True, exist_ok=True)
+        base = JOBS_DIR / uuid.uuid4().hex
+        job, out = base.with_suffix(".lsp"), base.with_suffix(".json")
+        job.write_bytes(code.encode("utf-8"))
+        try:
+            send_text(inst["hwnd"], boot_command(str(base)))
+        except AcadError:
+            cancel(job)
+            raise
+        deadline = time.monotonic() + timeout
+        while not out.exists():
+            if time.monotonic() > deadline:
+                busy = busy_dialog(inst["hwnd"])
+                note = f"; hộp thoại đang mở: «{busy}»" if busy else ""
+                if cancel(job):
+                    raise AcadError("TIMEOUT", f"Quá {timeout:g} s, job đã huỷ, chưa chạy{note}")
+                raise AcadError("TIMEOUT", f"Quá {timeout:g} s: LT đã nhận job nhưng chưa xong; không gửi lại{note}")
+            time.sleep(0.05)
+        text = out.read_text(encoding="utf-8")
+        out.unlink(missing_ok=True)
+    try:
+        resp = json.loads(text)
+    except ValueError:
+        raise AcadError("BAD_RESULT", f"Kết quả không phải JSON: {text[:200]}") from None
+    if resp.get("protocol") != PROTOCOL_VERSION:
+        raise AcadError("PROTOCOL_MISMATCH", f"connector.lsp dùng giao thức {resp.get('protocol')}, "
+                        f"MCP server dùng {PROTOCOL_VERSION}: cập nhật lisp/ và mcp/ về cùng phiên bản")
+    if not resp.get("ok"):
+        err = resp.get("error") or {}
+        raise AcadError(err.get("code", "LISP_ERROR"), err.get("message", ""))
+    s = json.dumps(resp.get("result"), ensure_ascii=False)
+    if len(s) > MAX_RESULT_CHARS:
+        resp["result"] = {"truncated": True, "chars": len(s), "text": s[:MAX_RESULT_CHARS]}
+    return resp
