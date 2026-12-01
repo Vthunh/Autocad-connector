@@ -78,3 +78,18 @@ Chạy **qua chính cầu nối** (`acad_bridge.run`) trên LT 2027 thật do `c
 - Lỗi từ LISP kèm `[bản vẽ: …]` (`test_lisp_error_passthrough`).
 - `run()` dọn file trong `jobs\` cũ hơn 1 giờ (`test_run_cleans_stale_jobs`).
 - `dem-block`: biến cục bộ (lambda), prefix không phân biệt hoa thường (`test_dem_block_counts_by_prefix`).
+
+## C03 — đọc cho đúng (từ đọc thử bản vẽ thật)
+
+- `cc:obj` đánh dấu object; mọi list ra mảng (`test_string_led_lists_stay_arrays`: list mở đầu bằng chuỗi
+  từng bị đoán thành object, khoá trùng bị nuốt — 24 text còn 2).
+- `cc:text`: chữ thuần đang hiển thị (`test_text_strips_mtext_codes`, `test_text_dim_override`).
+- `get_selection` thêm trường (`test_selection_more_fields`: hatch, table, multileader, circle, dim ghi đè, block
+  có thuộc tính). `vla-AddHatch`, `vla-AddTable`, `vla-AddMLeader` chạy được trên LT 2027.
+- **Block động không tạo được bằng LISP trên LT** → không có test tự động; kiểm trên bản vẽ thật (dưới).
+- `get_drawing_info(limit, offset, match)`, `xrefs` (`test_drawing_info_offset_match`).
+
+Đọc lại `2026.04.14_HP2.dwg` (LT 2027, chỉ đọc, `DBMOD` trước/sau = 0): 24/24 chữ (MTEXT dài ra trọn, không còn
+mã); 23/203 dim ghi đè ra đúng chữ hiển thị (đo 117,85 → «150»); block động ra tên hiệu lực + tham số
+(`TAG_ATT` / `*U157` / `Distance1`); 3 table ra ô; 7/11 multileader ra chữ, **4 cái `null`** (multileader chứa
+block, không có chữ — đúng ý); xref `HUNH_2023_TitleBlock_A3` đường dẫn tương đối, đã nạp; blocks 151 (bỏ xref).

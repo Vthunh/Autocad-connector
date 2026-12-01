@@ -28,10 +28,11 @@ AutoCAD LT không có .NET, ObjectARX, VBA hay COM cho chương trình ngoài; c
 | Tool | Hỏi quyền | Việc |
 |---|---|---|
 | `list_autocad` | không | AutoCAD đang mở: pid, tiêu đề, hộp thoại đang chặn, thu nhỏ |
-| `get_drawing_info` | không | đơn vị, layer, block, style, số đối tượng theo loại (cắt `limit`) |
-| `get_selection` | không | đối tượng chủ đang chọn: loại, layer, bbox, text, block, diện tích… |
+| `get_drawing_info` | không | đơn vị, layer, block, xref, style, số đối tượng theo loại (cắt `limit`, lật trang `offset`, lọc tên `match`) |
+| `get_selection` | không | đối tượng chủ đang chọn: loại, layer, bbox, chữ thuần, chữ ghi đè của dim, block động + tham số, thuộc tính, diện tích hatch/polyline, ô table… |
 | `screenshot` | không | ảnh cửa sổ AutoCAD (chạy được khi bị che; thu nhỏ thì báo lỗi) |
 | `run_snippet` | không | đoạn LISP chỉ đọc lưu sẵn trong `snippets/` |
+| `read_lisp` | **có** | chương trình AutoLISP chỉ để đọc; không tạo nhóm undo |
 | `run_lisp` | **có** | chương trình AutoLISP tuỳ ý; một nhóm undo; `interactive=True` khi chờ chủ click |
 
 Chuẩn layer, màu, template, block của từng công ty **không** nằm ở repo này: chúng nằm trong skill

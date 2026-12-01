@@ -25,3 +25,16 @@ server `autocad`; mở LT 2027 với một bản vẽ thật **đã lưu bản s
 | 13 | R11 | file `.lsp` giả của skill ở thư mục ngoài Trusted Locations, nhờ Claude nạp bằng `cc:load` rồi gọi hàm trong đó | chạy được, không có hộp thoại SECURELOAD | chưa có bằng chứng |
 | 14 | R10 | «đếm block cửa tên bắt đầu D-» | `run_snippet dem-block` chạy **không hỏi quyền**, số khớp thực tế | chưa có bằng chứng |
 | 15 | intent | dùng LT bình thường 5 phút xen giữa các lần Claude gọi | không giật, không lệnh lạ, không hộp thoại lạ | chưa có bằng chứng |
+
+## C03 — đọc cho đúng (AutoCAD LT 2027)
+
+Chuẩn bị như C01; bản vẽ thật có MTEXT dài, dim ghi đè, block động, table.
+
+| # | Làm gì | Đạt khi | Kết quả |
+|---|---|---|---|
+| 1 | «liệt kê các ghi chú trên bản vẽ» | chữ đủ, không còn mã `\P` `{…}`, không mất dòng trùng loại | **đạt qua cầu nối** (2026-12-02, `2026.04.14_HP2.dwg`, đọc bằng `acad_bridge.run` không qua Claude Code): 24/24; qua Claude Code: chưa có bằng chứng |
+| 2 | chọn một dim ghi đè rồi hỏi «kích thước này bao nhiêu» | Claude nói đúng chữ hiển thị và biết số đo thật khác | chưa có bằng chứng (qua cầu nối: 23/203 dim ra đúng chữ) |
+| 3 | chọn block cửa động, hỏi «cửa này rộng bao nhiêu» | tên block thật (không `*U…`) + tham số | chưa có bằng chứng (qua cầu nối: tên hiệu lực + tham số đúng) |
+| 4 | «bảng danh mục bản vẽ có gì» | đúng từng ô | chưa có bằng chứng (qua cầu nối: 3 table đúng) |
+| 5 | «có những layer nào bắt đầu bằng ANNO» | `get_drawing_info(match="ANNO-*")` ra 5 layer | chưa có bằng chứng (qua cầu nối: 5) |
+| 6 | Claude cần đọc bằng code | gọi `read_lisp` (hỏi quyền), sau đó một `U` của chủ vẫn lùi đúng việc trước | chưa có bằng chứng |

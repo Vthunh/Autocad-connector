@@ -26,6 +26,9 @@ Chi tiết test, bẫy đã đo: `docs/testing.md`. Nghiệm thu tay: `docs/nghi
   được ghi, `U` của chủ sẽ lùi nó thay vì việc Claude vẽ.
 - Không gửi Esc, không đóng hộp thoại của chủ, không lưu `.dwg`, không tắt SECURELOAD, không sửa
   `TRUSTEDPATHS`. Chỉ `lt_ctl.py` được đóng popup trial — và chỉ trên LT do `check.ps1` mở.
+- **JSON object phải đánh dấu rõ bằng `(cc:obj alist)`**; mọi list khác (kể cả alist) ra mảng. Không đoán:
+  luật đoán cũ từng nuốt mất dữ liệu khi khoá trùng.
+- Đọc chữ bằng `cc:text`, không bằng nhóm 1 (còn mã MTEXT, chỉ đoạn cuối chữ dài, dim ghi đè).
 - Kết quả trả Claude luôn có giới hạn (`limit` 50, cắt 20 000 ký tự, cả `result` lẫn `logs`).
 - UNDO tắt hoặc chế độ One thì job vẽ bị từ chối (`UNDO_OFF`): không có nhóm undo thì `_.U` khi lỗi lùi
   mất việc của chủ. Connector không tự đổi `UNDOCTL`.
@@ -38,9 +41,9 @@ Chi tiết test, bẫy đã đo: `docs/testing.md`. Nghiệm thu tay: `docs/nghi
 
 - `lisp/connector.lsp` — `cc:run` (đọc job như dữ liệu, `*error*`, nhóm undo, ghi `.json` qua file tạm),
   `cc:json`, `cc:log`, `cc:load`, `cc:hello`, `cc:bool`.
-- `lisp/cc-doc.lsp` — `cc:drawing-info`, `cc:selection`.
+- `lisp/cc-doc.lsp` — `cc:drawing-info`, `cc:selection`, `cc:text`, `cc:table`.
 - `mcp/acad_bridge.py` — tìm cửa sổ, dò hộp thoại (`IsWindowEnabled`), ghi job, `WM_COPYDATA`, chờ, huỷ.
-- `mcp/server.py` — 6 tool; mô tả `run_lisp` = luật + các dòng `;;; (cc:` (vai trò `{{types}}` của Code Mode).
+- `mcp/server.py` — 7 tool; mô tả `run_lisp` = luật + các dòng `;;; (cc:` (vai trò `{{types}}` của Code Mode).
 - `snippets/` — LISP **chỉ đọc** cho `run_snippet`, chạy không hỏi quyền. Duyệt như code: ai sửa được
   thư mục này thì chạy được LISP trong AutoCAD của chủ.
 
