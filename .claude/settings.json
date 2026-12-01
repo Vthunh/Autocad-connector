@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__autocad__list_autocad",
+      "mcp__autocad__get_drawing_info",
+      "mcp__autocad__get_selection",
+      "mcp__autocad__screenshot",
+      "mcp__autocad__run_snippet"
+    ],
+    "ask": [
+      "mcp__autocad__run_lisp"
+    ]
+  }
+}

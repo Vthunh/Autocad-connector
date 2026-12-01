@@ -199,6 +199,36 @@ def test_selection_closed_pline_area(inst):
     assert item["closed"] is True and item["area"] == 24000000.0 and item["length"] == 20000.0
 
 
+def test_every_snippet_runs(inst):
+    import server
+    names = [p.stem for p in server.SNIPPETS_DIR.glob("*.lsp")]
+    assert names
+    for name in names:
+        r = server.run_snippet(name, {}, inst["pid"])
+        assert r["dwgname"], name
+
+
+def test_dem_block_counts_by_prefix(inst):
+    import server
+    blk = ("(entmake '((0 . \"BLOCK\") (2 . \"D-900\") (70 . 0) (10 0.0 0.0 0.0)))"
+           " (entmake '((0 . \"LINE\") (10 0.0 0.0 0.0) (11 900.0 0.0 0.0)))"
+           " (entmake '((0 . \"ENDBLK\")))")
+    ins = "(entmakex '((0 . \"INSERT\") (2 . \"D-900\") (10 {} 0.0 0.0)))"
+    run_ok(inst, f"(if (not (tblsearch \"BLOCK\" \"D-900\")) (progn {blk})) {ins.format('0.0')} {ins.format('2000.0')}")
+    r = server.run_snippet("dem-block", {"prefix": "D-"}, inst["pid"])["result"]
+    assert r["refs"] == 2 and r["blocks"] == {"D-900": 2}
+
+
+def test_screenshot_png(inst):
+    import io
+
+    from PIL import Image
+
+    import screen
+    data = screen.capture(inst["hwnd"], 1024)
+    assert data[:4] == b"\x89PNG" and Image.open(io.BytesIO(data)).width <= 1024
+
+
 def test_cc_load(inst, tmp_path):
     f = tmp_path / "skill.lsp"
     f.write_text('; thư viện giả của skill\n(defun cc-test-f () "Phòng")\n', encoding="utf-8")
