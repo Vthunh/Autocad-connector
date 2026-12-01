@@ -157,6 +157,48 @@ def test_reads_comments_quotes_unicode(inst):
     assert run_ok(inst, code)["result"] == ['a;b"q"', "Phòng ngủ", 1]
 
 
+def test_bool_is_json_false(inst):
+    assert run_ok(inst, '(list (cons "y" (cc:bool 1)) (cons "n" (cc:bool nil)))')["result"] == {"y": True, "n": False}
+
+
+# ---- Đọc bản vẽ (Task 5) ----
+
+LAYER = ("(entmake '((0 . \"LAYER\") (100 . \"AcDbSymbolTableRecord\") (100 . \"AcDbLayerTableRecord\")"
+         " (2 . \"{}\") (70 . 0) (62 . 1) (6 . \"Continuous\")))")
+TEXT = "(entmakex '((0 . \"TEXT\") (8 . \"0\") (10 0.0 0.0 0.0) (40 . 250.0) (1 . \"Phòng ngủ\")))"
+
+
+def test_drawing_info_lists_and_limit(inst):
+    line_a = "(entmakex '((0 . \"LINE\") (8 . \"CC-TEST-A\") (10 0.0 0.0 0.0) (11 100.0 0.0 0.0)))"
+    run_ok(inst, f"{LAYER.format('CC-TEST-A')} {LAYER.format('CC-TEST-B')} {line_a} {line_a} {TEXT}")
+    info = run_ok(inst, "(cc:drawing-info 1)", undo=False)["result"]
+    assert info["layers"]["total"] >= 3 and len(info["layers"]["items"]) == 1
+    assert info["counts"] == {"LINE": 2, "TEXT": 1}
+    assert info["insunits"] == 4 and info["dwgname"].endswith(".dwg")
+    layer = info["layers"]["items"][0]
+    assert set(layer) == {"name", "color", "linetype", "on", "frozen", "locked"} and layer["frozen"] is False
+    for key in ("blocks", "textstyles", "dimstyles", "layouts"):
+        assert "total" in info[key], key
+
+
+def test_selection(inst):
+    run_ok(inst, TEXT)
+    run_ok(inst, "(sssetfirst nil (ssget \"_X\" '((0 . \"TEXT\"))))")
+    sel = run_ok(inst, "(cc:selection 50)", undo=False)["result"]
+    assert sel["total"] == 1
+    item = sel["items"][0]
+    assert item["type"] == "TEXT" and item["text"] == "Phòng ngủ" and item["layer"] == "0"
+    assert len(item["bbox"]) == 2 and len(item["bbox"][0]) == 3
+
+
+def test_selection_closed_pline_area(inst):
+    run_ok(inst, "(entmakex '((0 . \"LWPOLYLINE\") (100 . \"AcDbEntity\") (100 . \"AcDbPolyline\") (90 . 4) (70 . 1)"
+                 " (10 0.0 0.0) (10 4000.0 0.0) (10 4000.0 6000.0) (10 0.0 6000.0)))")
+    run_ok(inst, "(sssetfirst nil (ssget \"_X\"))")
+    item = run_ok(inst, "(cc:selection 50)", undo=False)["result"]["items"][0]
+    assert item["closed"] is True and item["area"] == 24000000.0 and item["length"] == 20000.0
+
+
 def test_cc_load(inst, tmp_path):
     f = tmp_path / "skill.lsp"
     f.write_text('; thư viện giả của skill\n(defun cc-test-f () "Phòng")\n', encoding="utf-8")

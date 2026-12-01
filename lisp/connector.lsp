@@ -43,12 +43,16 @@
 (defun cc:-obj-p (x)
   (vl-every '(lambda (e) (and (= (type e) 'LIST) (= (type (car e)) 'STR))) x))
 
+;;; (cc:bool x) -> T | :vlax-false : giá trị đúng/sai ra JSON true/false (nil thì ra null)
+(defun cc:bool (x) (if x T :vlax-false))
+
 ;;; (cc:json x) -> string : giá trị LISP thành JSON. nil→null, T→true, alist khoá chuỗi→object, list khác→mảng, ename/vla-object→handle
 (defun cc:json (x / ty h)
   (setq ty (type x))
   (cond
     ((null x) "null")
     ((= x T) "true")
+    ((= x :vlax-false) "false")
     ((= ty 'INT) (itoa x))
     ((= ty 'REAL) (cc:-real x))
     ((= ty 'STR) (cc:-str x))
