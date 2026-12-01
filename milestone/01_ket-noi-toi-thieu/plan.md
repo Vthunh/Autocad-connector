@@ -156,7 +156,8 @@ kèm quyết định theo luật dưới. Đo thời gian: 3 lượt, bỏ lư�
   tên, rồi `(cc:run "<base>")` và `"\n"`; mọi đường dẫn dùng `/`.
 - `send_text(hwnd: int, text: str) -> None` — `WM_COPYDATA`, `dwData=1`, UTF-16 có `\0`; `SendMessageW` trả 0 → `SEND_FAILED`.
 - `cancel(job: Path) -> bool` — `os.replace(job, job.with_suffix(".cancelled"))` rồi xoá; `FileNotFoundError` → `False`.
-- `run(code: str, pid: int | None = None, timeout: float = 30) -> dict` — một job một lúc
+- `run(code: str, pid: int | None = None, timeout: float = 30, undo: bool = True) -> dict` — `undo=False` cho job
+  chỉ đọc (không mở nhóm undo; boot gửi `(cc:run "<base>" nil)`, xem Task 4 lệch). Một job một lúc
   (`threading.Lock`); kiểm `MINIMIZED` **không** chặn `run` (chỉ chặn chụp); `busy_dialog` → `BUSY_DIALOG`
   (không ghi job, không gửi); ghi `JOBS_DIR/<uuid4.hex>.lsp` UTF-8 không BOM; gửi `boot_command`;
   chờ `<base>.json` (poll 50 ms); hết hạn → `cancel`, `TIMEOUT` với message «… đã huỷ, chưa chạy»
@@ -190,9 +191,9 @@ LT giả cho test: fixture `fake_lt` đặt `CC_JOBS_DIR=tmp_path`, monkeypatch 
 
 **Interfaces — Consumes:** `acad_bridge.run`, `send_text`, `list_instances`. **Produces** (LISP;
 mỗi hàm công khai có **một dòng doc** dạng `;;; (cc:ten args) -> kiểu : mô tả` — Task 6 đọc các dòng này):
-- `(cc:run base)` — không doc công khai. Thứ tự: không có `<base>.lsp` → `(princ)`; `CMDACTIVE` ≠ 0 →
-  kết quả `BUSY_COMMAND` (message = `CMDNAMES`), xoá job; đọc job (M5), `cc:*logs*` nil, lưu và đặt
-  `CMDECHO` 0, `vla-StartUndoMark`, `MILLISECS` đầu, `eval` dưới **`*error*` cục bộ** (M6c: `vl-catch-all-apply`
+- `(cc:run base)` — không doc công khai. Thứ tự: không có `<base>.lsp` → `(princ)`; `(cc:run base undo)`; `CMDACTIVE` ≠ 0 →
+  kết quả `BUSY_COMMAND` (message = `CMDNAMES`), xoá job; đọc job (M5), `cc:*logs*` nil, `vla-StartUndoMark` (chỉ khi `undo`; **không đổi
+  `CMDECHO`/sysvar nào** — setvar ngoài nhóm thành bản ghi undo riêng), `MILLISECS` đầu, `eval` dưới **`*error*` cục bộ** (M6c: `vl-catch-all-apply`
   nuốt lỗi sau `command`): `*error*` gọi `vla-EndUndoMark`, `(command-s "_.U")`, ghi `LISP_ERROR` với
   thông điệp lỗi, trả `*error*` cũ; thành công → `vla-EndUndoMark`, trả `*error*` cũ; trả
   `CMDECHO`; ghi `<base>.json.tmp` (`open … "w" "utf8"`), xoá `<base>.json` cũ nếu có, `vl-file-rename`;
@@ -212,6 +213,7 @@ mỗi hàm công khai có **một dòng doc** dạng `;;; (cc:ten args) -> kiể
 3. `Start-Process` `-Exe` (mặc định đường dẫn LT 2027) `/nologo /t acadltiso.dwt`, giữ pid; chờ tới
    khi `uv run --directory mcp python -c "import acad_bridge as b; b.run('(cc:hello)', <pid>)"` thành công,
    tối đa 120 s (M8: ≈ 7 s); quá hạn → in hộp thoại đang chặn, tắt LT, `exit 1`.
+   Chờ bằng `mcp/lt_ctl.py ready` (tự đóng popup trial `AdskLicensingAgent.exe` trên LT này).
 4. `$env:CC_TEST_PID = <pid>`; `uv run --directory mcp pytest -q -m lt`.
 5. Luôn (finally) gửi `(command "_.QUIT" "_Y")` (M8b), chờ tiến trình thoát tối đa 30 s, quá thì `Stop-Process`.
 

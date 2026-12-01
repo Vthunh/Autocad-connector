@@ -80,7 +80,10 @@ def owned_windows(hwnd: int) -> list[dict]:
     def keep(h):
         if user32.GetWindow(h, GW_OWNER) != hwnd:
             return None
-        return {"hwnd": h, "title": _text(h, user32.GetWindowTextW), "cls": _text(h, user32.GetClassNameW)}
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        return {"hwnd": h, "title": _text(h, user32.GetWindowTextW), "cls": _text(h, user32.GetClassNameW),
+                "exe": _exe(pid.value)}
     return _enum(keep)
 
 
@@ -97,8 +100,13 @@ def busy_dialog(hwnd: int) -> str | None:
     Hộp thoại modal vô hiệu cửa sổ chính (đo M4); palette có owner nhưng không chặn."""
     if is_enabled(hwnd):
         return None
-    titles = [w["title"] for w in owned_windows(hwnd) if w["title"]]
-    return titles[0] if titles else "(hộp thoại không tên)"
+    owned = owned_windows(hwnd)
+    titles = [w["title"] for w in owned if w["title"]]
+    if titles:
+        return titles[0]
+    # vd. hộp thoại trial của AdskLicensingAgent.exe: không tiêu đề, tiến trình khác, owner là AutoCAD
+    others = [Path(w.get("exe", "")).name for w in owned if Path(w.get("exe", "")).name.lower() not in AUTOCAD_EXES]
+    return f"(cửa sổ không tên của {others[0]})" if others else "(hộp thoại không tên)"
 
 
 def list_instances() -> list[dict]:
@@ -157,10 +165,11 @@ def _slash(p) -> str:
     return str(p).replace("\\", "/")
 
 
-def boot_command(base: str) -> str:
-    """Chuỗi gõ vào dòng lệnh: nạp lại lisp/*.lsp (thư mục tin cậy) rồi chạy job <base>.lsp."""
+def boot_command(base: str, undo: bool = True) -> str:
+    """Chuỗi gõ vào dòng lệnh: nạp lại lisp/*.lsp (thư mục tin cậy) rồi chạy job <base>.lsp.
+    undo=False: job chỉ đọc, không mở nhóm undo (nhóm rỗng vẫn bị U của chủ lùi trước)."""
     loads = "".join(f'(load "{_slash(p)}")' for p in sorted(LISP_DIR.glob("*.lsp")))
-    return f'{loads}(cc:run "{_slash(base)}")\n'
+    return f'{loads}(cc:run "{_slash(base)}" {"T" if undo else "nil"})\n'
 
 
 class COPYDATASTRUCT(ctypes.Structure):
@@ -186,8 +195,9 @@ def cancel(job: Path) -> bool:
     return True
 
 
-def run(code: str, pid: int | None = None, timeout: float = 30) -> dict:
-    """Chạy code AutoLISP trong bản vẽ đang hoạt động, trả object kết quả của cc:run."""
+def run(code: str, pid: int | None = None, timeout: float = 30, undo: bool = True) -> dict:
+    """Chạy code AutoLISP trong bản vẽ đang hoạt động, trả object kết quả của cc:run.
+    undo=True: mọi thay đổi trong một nhóm undo (một U xoá trọn); False cho job chỉ đọc."""
     with _lock:
         inst = pick(list_instances(), pid)
         if inst["busy"]:
@@ -197,7 +207,7 @@ def run(code: str, pid: int | None = None, timeout: float = 30) -> dict:
         job, out = base.with_suffix(".lsp"), base.with_suffix(".json")
         job.write_bytes(code.encode("utf-8"))
         try:
-            send_text(inst["hwnd"], boot_command(str(base)))
+            send_text(inst["hwnd"], boot_command(str(base), undo))
         except AcadError:
             cancel(job)
             raise

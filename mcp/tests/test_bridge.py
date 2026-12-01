@@ -63,6 +63,14 @@ def test_busy_dialog_reports_title(wins):
     assert b.busy_dialog(1) == "Security - Unsigned Executable File"
 
 
+def test_busy_dialog_untitled_names_process(wins):
+    """Hộp thoại trial của trình bản quyền Autodesk: không tiêu đề, tiến trình khác, owner là LT."""
+    wins["disabled"] = {1}
+    wins["owned"][1] = [{"hwnd": 5, "title": "", "cls": "HwndWrapper[x]", "exe": r"C:\LT\acadlt.exe"},
+                        {"hwnd": 6, "title": "", "cls": "webview", "exe": r"C:\Adsk\AdskLicensingAgent.exe"}]
+    assert b.busy_dialog(1) == "(cửa sổ không tên của AdskLicensingAgent.exe)"
+
+
 def test_palettes_not_busy(wins):
     wins["owned"][1] = [{"hwnd": 5, "title": "", "cls": "HwndWrapper[DefaultDomain;;x]"}]
     assert b.busy_dialog(1) is None
@@ -89,8 +97,16 @@ def test_boot_command_loads_lisp_then_runs(monkeypatch, tmp_path):
     monkeypatch.setattr(b, "LISP_DIR", lisp)
     cmd = b.boot_command("C:/x/jobs/abc")
     assert cmd.index("/lisp/cc-doc.lsp\")") < cmd.index("/lisp/connector.lsp\")")
-    assert cmd.startswith('(load "') and cmd.endswith('(cc:run "C:/x/jobs/abc")\n')
+    assert cmd.startswith('(load "') and cmd.endswith('(cc:run "C:/x/jobs/abc" T)\n')
     assert "\\" not in cmd
+    assert b.boot_command("C:/x/jobs/abc", undo=False).endswith('(cc:run "C:/x/jobs/abc" nil)\n')
+
+
+def test_read_job_skips_undo_group(lt):
+    """Job đọc không mở nhóm undo: nếu không, U của chủ lùi nhóm rỗng thay vì việc Claude vẽ."""
+    fake = lt("reply", ok(0))
+    b.run("(+ 1 2)", undo=False)
+    assert fake.sent[0].endswith(" nil)\n")
 
 
 class FakeLT:
@@ -101,7 +117,7 @@ class FakeLT:
 
     def __call__(self, hwnd, text):
         self.sent.append(text)
-        base = re.search(r'\(cc:run "(.+?)"\)', text).group(1)
+        base = re.search(r'\(cc:run "(.+?)" ', text).group(1)
         threading.Thread(target=self.answer, args=(base,), daemon=True).start()
 
     def answer(self, base):
