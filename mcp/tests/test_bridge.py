@@ -205,10 +205,28 @@ def test_protocol_mismatch(lt):
 
 
 def test_lisp_error_passthrough(lt):
-    lt("reply", {"id": "x", "ok": False, "protocol": 1, "error": {"code": "LISP_ERROR", "message": "divide by zero"}})
+    """C02 #4: lỗi từ LISP kèm bản vẽ — chủ có thể đã chuyển tab."""
+    lt("reply", {"id": "x", "ok": False, "protocol": 1, "dwgname": "Drawing1.dwg",
+                 "error": {"code": "LISP_ERROR", "message": "divide by zero"}})
     with pytest.raises(b.AcadError) as e:
         b.run("(/ 1 0)")
-    assert e.value.code == "LISP_ERROR" and str(e.value) == "LISP_ERROR: divide by zero"
+    assert e.value.code == "LISP_ERROR" and e.value.dwgname == "Drawing1.dwg"
+    assert str(e.value) == "LISP_ERROR: divide by zero [bản vẽ: Drawing1.dwg]"
+
+
+def test_run_cleans_stale_jobs(lt, tmp_path):
+    """C02 #5: file job mồ côi cũ hơn 1 giờ bị dọn, file mới thì không."""
+    import os
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    old, new = jobs / "old.json", jobs / "new.json.tmp"
+    old.write_text("{}")
+    new.write_text("{}")
+    two_hours_ago = time.time() - 7200
+    os.utime(old, (two_hours_ago, two_hours_ago))
+    lt("reply", ok(1))
+    b.run("(+ 1 2)")
+    assert not old.exists() and new.exists()
 
 
 def test_send_failed():

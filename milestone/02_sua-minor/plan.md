@@ -1,6 +1,6 @@
 # Plan: C02 sửa 7 lỗi minor từ review cuối C01 (from C01 ROADMAP 2026-12-02)
 
-Status: draft (2026-12-02). Change nhỏ: sửa bug, không đổi giao thức job/kết quả (thêm một mã lỗi).
+Status: accepted (2026-12-02). Change nhỏ: sửa bug, không đổi giao thức job/kết quả (thêm một mã lỗi).
 Nguồn: review cuối C01 (minor deferred). Mỗi mục: test fail trước, rồi sửa.
 
 ## Files that change

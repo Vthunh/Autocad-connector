@@ -65,3 +65,16 @@ Chạy **qua chính cầu nối** (`acad_bridge.run`) trên LT 2027 thật do `c
 - Kết quả là đối tượng VLA không có Handle (Application) làm `cc:json` lỗi lúc ghi trả lời → TIMEOUT
   sai; nay dựng JSON trước khi mở file, lỗi thì trả `BAD_RESULT` (`test_vla_object_without_handle`).
 - `logs` cũng bị cắt 20 000 ký tự (`test_truncates_big_logs`).
+
+## Đã sửa ở C02 (7 lỗi minor của review cuối C01)
+
+- UNDO tắt hoặc chế độ One (`UNDOCTL` thiếu bit 1 hoặc có bit 2): job vẽ bị từ chối `UNDO_OFF`, job đọc
+  vẫn chạy (`test_undo_one_refuses_drawing`). Bản vẽ của chủ đặt UNDO One/None thì Claude không vẽ được.
+- Gửi bằng `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 5 s)`: AutoCAD treo thì `SEND_FAILED` thay vì treo tool.
+  Ca AutoCAD treo thật **chưa có bằng chứng** (không tái hiện tự động được); `test_send_failed` giữ đường lỗi.
+- `cc:-join` một lần `apply 'strcat`. Đo đi-về job trả danh sách số (LT 2027, 4 lượt, bỏ lượt đầu):
+  trước — 5 000 phần tử 104 ms, 20 000 phần tử 407 ms (361–409); sau — 20 000 phần tử 56 ms (54–60,
+  đo lại 56–62), 50 000 phần tử 157 ms (107–158). Không vướng giới hạn số đối số của `apply`.
+- Lỗi từ LISP kèm `[bản vẽ: …]` (`test_lisp_error_passthrough`).
+- `run()` dọn file trong `jobs\` cũ hơn 1 giờ (`test_run_cleans_stale_jobs`).
+- `dem-block`: biến cục bộ (lambda), prefix không phân biệt hoa thường (`test_dem_block_counts_by_prefix`).

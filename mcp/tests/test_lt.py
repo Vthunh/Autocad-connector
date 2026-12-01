@@ -217,6 +217,30 @@ def test_dem_block_counts_by_prefix(inst):
     run_ok(inst, f"(if (not (tblsearch \"BLOCK\" \"D-900\")) (progn {blk})) {ins.format('0.0')} {ins.format('2000.0')}")
     r = server.run_snippet("dem-block", {"prefix": "D-"}, inst["pid"])["result"]
     assert r["refs"] == 2 and r["blocks"] == {"D-900": 2}
+    # C02 #6: tên block AutoCAD không phân biệt hoa thường, prefix cũng vậy; không rò biến toàn cục
+    assert server.run_snippet("dem-block", {"prefix": "d-"}, inst["pid"])["result"]["refs"] == 2
+    assert run_ok(inst, "(or pre out refs)", undo=False)["result"] is None
+
+
+def test_undo_one_refuses_drawing(inst):
+    """C02 #1: UNDO chế độ One thì một U không lùi trọn được → từ chối vẽ, vẫn cho đọc."""
+    b.send_text(inst["hwnd"], "_.UNDO\n_Control\n_One\n")
+    try:
+        with pytest.raises(b.AcadError) as e:
+            b.run(LINE, inst["pid"])
+        assert e.value.code == "UNDO_OFF"
+        assert count(inst) == 0
+    finally:
+        b.send_text(inst["hwnd"], "_.UNDO\n_Control\n_All\n")
+    run_ok(inst, LINE)
+    assert count(inst) == 1
+
+
+def test_big_list_result(inst):
+    """C02 #3: danh sách 20 000 phần tử ghép được (apply 'strcat) và bị Python cắt."""
+    import json
+    r = run_ok(inst, "(setq l nil) (repeat 20000 (setq l (cons 123456 l))) l", undo=False, timeout=120)
+    assert r["result"]["truncated"] is True and r["result"]["chars"] == len(json.dumps([123456] * 20000))
 
 
 def test_screenshot_png(inst):

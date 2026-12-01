@@ -18,7 +18,10 @@ LISP_DIR = REPO / "lisp"
 JOBS_DIR = Path(os.environ.get("CC_JOBS_DIR") or Path(os.environ["LOCALAPPDATA"]) / "autocad-connector" / "jobs")
 AUTOCAD_EXES = ("acadlt.exe", "acad.exe")
 MAX_RESULT_CHARS = 20_000
+STALE_JOB_SECONDS = 3600
 WM_COPYDATA = 0x004A
+SMTO_ABORTIFHUNG = 0x0002
+SEND_TIMEOUT_MS = 5000
 _lock = threading.Lock()  # một job một lúc: LISP của AutoCAD không chạy lồng
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -28,9 +31,9 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
 class AcadError(ToolError):  # ToolError: SDK chuyển nguyên văn lỗi cho Claude
-    def __init__(self, code: str, message: str):
-        super().__init__(f"{code}: {message}")
-        self.code = code
+    def __init__(self, code: str, message: str, dwgname: str | None = None):
+        super().__init__(f"{code}: {message}" + (f" [bản vẽ: {dwgname}]" if dwgname else ""))
+        self.code, self.dwgname = code, dwgname
 
 
 def _text(hwnd, fn) -> str:
@@ -181,8 +184,23 @@ def send_text(hwnd: int, text: str) -> None:
     """Gõ text vào dòng lệnh AutoCAD (WM_COPYDATA, dwData=1, UTF-16 kết thúc bằng NUL)."""
     data = ctypes.create_unicode_buffer(text)
     cds = COPYDATASTRUCT(1, ctypes.sizeof(data), ctypes.cast(data, ctypes.c_void_p))
-    if not user32.SendMessageW(wt.HWND(hwnd), WM_COPYDATA, 0, ctypes.byref(cds)):
-        raise AcadError("SEND_FAILED", "AutoCAD không nhận chuỗi lệnh (WM_COPYDATA trả 0)")
+    res = ctypes.c_size_t()
+    # SendMessageW không có thời hạn: AutoCAD treo thì tool treo theo, giữ luôn _lock
+    if not user32.SendMessageTimeoutW(wt.HWND(hwnd), WM_COPYDATA, 0, ctypes.byref(cds),
+                                      SMTO_ABORTIFHUNG, SEND_TIMEOUT_MS, ctypes.byref(res)) or not res.value:
+        raise AcadError("SEND_FAILED", f"AutoCAD không nhận chuỗi lệnh trong {SEND_TIMEOUT_MS // 1000} s "
+                        "(treo hoặc WM_COPYDATA trả 0)")
+
+
+def _clean_stale_jobs() -> None:
+    """Xoá file mồ côi (vd. .json của job TIMEOUT «đã nhận») cũ hơn STALE_JOB_SECONDS; job sống tối đa 300 s."""
+    cutoff = time.time() - STALE_JOB_SECONDS
+    for p in JOBS_DIR.iterdir():
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+        except OSError:  # LT đang mở file: để lần sau
+            pass
 
 
 def cancel(job: Path) -> bool:
@@ -207,6 +225,7 @@ def run(code: str, pid: int | None = None, timeout: float = 30, undo: bool = Tru
         if inst["busy"]:
             raise AcadError("BUSY_DIALOG", f"AutoCAD đang mở hộp thoại «{inst['busy']}»; chờ chủ đóng rồi gọi lại")
         JOBS_DIR.mkdir(parents=True, exist_ok=True)
+        _clean_stale_jobs()
         base = JOBS_DIR / uuid.uuid4().hex
         job, out = base.with_suffix(".lsp"), base.with_suffix(".json")
         job.write_bytes(code.encode("utf-8"))
@@ -235,7 +254,7 @@ def run(code: str, pid: int | None = None, timeout: float = 30, undo: bool = Tru
                         f"MCP server dùng {PROTOCOL_VERSION}: cập nhật lisp/ và mcp/ về cùng phiên bản")
     if not resp.get("ok"):
         err = resp.get("error") or {}
-        raise AcadError(err.get("code", "LISP_ERROR"), err.get("message", ""))
+        raise AcadError(err.get("code", "LISP_ERROR"), err.get("message", ""), resp.get("dwgname"))
     for key in ("result", "logs"):  # cc:log trong vòng lặp cũng đổ được cả bản vẽ
         s = json.dumps(resp.get(key), ensure_ascii=False)
         if len(s) > MAX_RESULT_CHARS:

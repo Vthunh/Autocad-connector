@@ -26,7 +26,10 @@ Chi tiết test, bẫy đã đo: `docs/testing.md`. Nghiệm thu tay: `docs/nghi
   được ghi, `U` của chủ sẽ lùi nó thay vì việc Claude vẽ.
 - Không gửi Esc, không đóng hộp thoại của chủ, không lưu `.dwg`, không tắt SECURELOAD, không sửa
   `TRUSTEDPATHS`. Chỉ `lt_ctl.py` được đóng popup trial — và chỉ trên LT do `check.ps1` mở.
-- Kết quả trả Claude luôn có giới hạn (`limit` 50, cắt 20 000 ký tự).
+- Kết quả trả Claude luôn có giới hạn (`limit` 50, cắt 20 000 ký tự, cả `result` lẫn `logs`).
+- UNDO tắt hoặc chế độ One thì job vẽ bị từ chối (`UNDO_OFF`): không có nhóm undo thì `_.U` khi lỗi lùi
+  mất việc của chủ. Connector không tự đổi `UNDOCTL`.
+- Snippet bọc thân trong `((lambda (/ biến…) …))`: không rò biến toàn cục vào bản vẽ của chủ.
 - Giao thức (job `.lsp` → kết quả `.json`, phiên bản `1`) là **một hợp đồng** giữa `mcp/` và `lisp/`:
   đổi thì sửa cả hai phía trong cùng commit.
 - Số phiên bản một nguồn: `cc:*version*` trong `lisp/connector.lsp`. **Agent không tự tăng.**

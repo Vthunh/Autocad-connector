@@ -35,10 +35,8 @@
         ((wcmatch s "-.*") (strcat "-0" (substr s 2)))
         (T s)))
 
-(defun cc:-join (lst / s)
-  (setq s nil)
-  (foreach e lst (setq s (if s (strcat s "," e) e)))
-  (if s s ""))
+(defun cc:-join (lst) ; một lần strcat thay vì nối dần (O(n²))
+  (if lst (apply 'strcat (cdr (apply 'append (mapcar '(lambda (e) (list "," e)) lst)))) ""))
 
 (defun cc:-obj-p (x)
   (vl-every '(lambda (e) (and (= (type e) 'LIST) (= (type (car e)) 'STR))) x))
@@ -147,6 +145,12 @@
      (vl-file-delete (strcat base ".run"))
      (cc:-error-reply base "BUSY_COMMAND"
        (strcat "AutoCAD đang chạy lệnh " (getvar "CMDNAMES") "; chờ chủ kết thúc lệnh rồi gọi lại")))
+    ;; UNDO tắt (bit 1) hoặc chỉ một bước (bit 2): không có nhóm undo, một U không lùi trọn được và
+    ;; _.U khi lỗi sẽ lùi mất thao tác của chủ → không vẽ. Job chỉ đọc vẫn chạy.
+    ((and undo (or (= 0 (logand 1 (getvar "UNDOCTL"))) (/= 0 (logand 2 (getvar "UNDOCTL")))))
+     (vl-file-delete (strcat base ".run"))
+     (cc:-error-reply base "UNDO_OFF"
+       "UNDO đang tắt hoặc chỉ một bước: một U không lùi trọn được việc vẽ. Chủ bật lại bằng UNDO > Control > All"))
     (T
      (setq cc:*base* base cc:*undo* undo cc:*logs* nil cc:*fail* nil
            cc:*doc* (vla-get-ActiveDocument (vlax-get-acad-object))
