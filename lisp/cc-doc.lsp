@@ -51,6 +51,68 @@
     (cons "dimstyles" (cc:-capped (cc:-table "DIMSTYLE" 'cc:-name) limit))
     (cons "layouts" (cc:-capped (layoutlist) limit)))))
 
+;;; ---------- chữ ----------
+
+(defun cc:-hexval (chars / n c)
+  (setq n 0)
+  (foreach c chars
+    (setq n (+ (* n 16) (cond ((<= 48 c 57) (- c 48)) ((<= 65 c 70) (- c 55)) ((<= 97 c 102) (- c 87)) (T 0)))))
+  n)
+
+;; Bỏ mã định dạng MTEXT. Mã có tham số (\f..; \H..; \p..; ...) bỏ tới ";"; mã lạ thì GIỮ nguyên chữ
+;; (thà còn sót mã còn hơn nuốt mất nội dung).
+(defun cc:-mtext-plain (s / l c n out)
+  (setq l (vl-string->list s))
+  (while l
+    (setq c (car l) l (cdr l))
+    (cond
+      ((= c 92)                                         ; \
+       (setq n (car l) l (cdr l))
+       (cond
+         ((null n) (setq out (cons 92 out)))
+         ((member n '(80 78)) (setq out (cons 10 out)))  ; \P \N xuống dòng
+         ((member n '(92 123 125)) (setq out (cons n out))) ; \\ \{ \}
+         ((= n 126) (setq out (cons 32 out)))            ; \~ cách không ngắt
+         ((member n '(76 108 79 111 75 107)) nil)        ; \L \l \O \o \K \k gạch chân/trên/ngang
+         ((and (= n 85) (= (car l) 43))                  ; \U+XXXX
+          (setq out (cons (cc:-hexval (cc:-take (cdr l) 4)) out) l (cdr (cdr (cdr (cdr (cdr l)))))))
+         ((= n 83)                                       ; \S a^b; a/b; a#b; → a/b
+          (while (and l (/= (car l) 59))
+            (setq out (cons (if (member (car l) '(94 35)) 47 (car l)) out) l (cdr l)))
+          (setq l (cdr l)))
+         ((member n '(102 70 72 104 87 119 81 113 84 116 65 97 67 99 112)) ; \f \H \W \Q \T \A \C \p
+          (while (and l (/= (car l) 59)) (setq l (cdr l)))
+          (setq l (cdr l)))
+         (T (setq out (cons n (cons 92 out))))))
+      ((member c '(123 125)) nil)                       ; { }
+      (T (setq out (cons c out)))))
+  (vl-list->string (reverse out)))
+
+(defun cc:-subst-all (old new s / i)
+  (setq i 0)
+  (while (setq i (vl-string-search old s i))
+    (setq s (vl-string-subst new old s i) i (+ i (strlen new))))
+  s)
+
+(defun cc:-percent (s) ; mã %% của TEXT/ATTRIB
+  (foreach p '(("%%c" . "Ø") ("%%C" . "Ø") ("%%d" . "°") ("%%D" . "°") ("%%p" . "±") ("%%P" . "±") ("%%%" . "%"))
+    (setq s (cc:-subst-all (car p) (cdr p) s)))
+  s)
+
+;;; (cc:text ename) -> string | nil : chữ thuần ĐANG HIỂN THỊ của TEXT/MTEXT/ATTRIB/MULTILEADER/DIMENSION (bỏ mã định dạng, đủ chữ dài; dim: chữ ghi đè, nil nếu không ghi đè). Dùng thay (cdr (assoc 1 ...))
+(defun cc:text (e / d ty r s)
+  (setq d (entget e) ty (cdr (assoc 0 d)))
+  (cond
+    ((member ty '("MTEXT" "MULTILEADER")) ; vla-get-TextString: đủ chữ dài (nhóm 1 chỉ là đoạn cuối)
+     (if (not (vl-catch-all-error-p
+                (setq r (vl-catch-all-apply 'vla-get-TextString (list (vlax-ename->vla-object e))))))
+       (cc:-mtext-plain r)))                            ; multileader chứa block → lỗi vla → nil
+    ((member ty '("TEXT" "ATTRIB" "ATTDEF")) (cc:-percent (cdr (assoc 1 d))))
+    ((= ty "DIMENSION")
+     (setq s (cdr (assoc 1 d)))
+     (if (and s (/= s "") (/= s "<>"))
+       (cc:-mtext-plain (cc:-subst-all "<>" (rtos (cdr (assoc 42 d)) 2 (getvar "DIMDEC")) s))))))
+
 ;;; ---------- selection ----------
 
 (defun cc:-bbox (e / mn mx)
@@ -58,29 +120,63 @@
              (vl-catch-all-apply 'vla-GetBoundingBox (list (vlax-ename->vla-object e) 'mn 'mx))))
     (list (vlax-safearray->list mn) (vlax-safearray->list mx)))) ; XLINE/RAY không có bbox → nil
 
+(defun cc:-try (fn args / r) ; gọi vla có thể lỗi (thuộc tính không có ở bản LT/đối tượng này) → nil
+  (if (not (vl-catch-all-error-p (setq r (vl-catch-all-apply fn args)))) r))
+
+(defun cc:-val (v) ; giá trị variant của vla thành giá trị LISP đổi được sang JSON
+  (if (= (type v) 'VARIANT) (setq v (vlax-variant-value v)))
+  (if (= (type v) 'SAFEARRAY) (cc:-try 'vlax-safearray->list (list v)) v))
+
 (defun cc:-attribs (e / n d out)
   (setq n (entnext e))
   (while (and n (= "ATTRIB" (cdr (assoc 0 (setq d (entget n))))))
-    (setq out (cons (cons (cdr (assoc 2 d)) (cdr (assoc 1 d))) out) n (entnext n)))
+    (setq out (cons (cons (cdr (assoc 2 d)) (cc:text n)) out) n (entnext n)))
   (cc:obj (reverse out)))
 
+(defun cc:-dynamic (o / props out)
+  (if (and (= :vlax-true (cc:-try 'vla-get-IsDynamicBlock (list o)))
+           (setq props (cc:-try '(lambda () (vlax-safearray->list (vlax-variant-value (vla-GetDynamicBlockProperties o))))
+                                nil)))
+    (progn
+      (foreach p props
+        (if (/= "Origin" (vla-get-PropertyName p))
+          (setq out (cons (cons (vla-get-PropertyName p) (cc:-val (cc:-try 'vla-get-Value (list p)))) out))))
+      (cc:obj (reverse out)))))
+
+;;; (cc:table ename max-rows) -> mảng các hàng, mỗi hàng là mảng chữ thuần các ô (ACAD_TABLE; ô lỗi/trống → "")
+(defun cc:table (e max-rows / o rows cols r c row out)
+  (setq o (vlax-ename->vla-object e) rows (vla-get-Rows o) cols (vla-get-Columns o) r 0)
+  (while (< r (min rows max-rows))
+    (setq c 0 row nil)
+    (while (< c cols)
+      (setq row (cons (cc:-mtext-plain (cond ((cc:-try 'vla-GetText (list o r c))) (""))) row) c (1+ c)))
+    (setq out (cons (reverse row) out) r (1+ r)))
+  (reverse out))
+
 (defun cc:-ent-info (e / d ty c o)
-  (setq d (entget e) ty (cdr (assoc 0 d)) c (cdr (assoc 62 d)))
+  (setq d (entget e) ty (cdr (assoc 0 d)) c (cdr (assoc 62 d)) o (vlax-ename->vla-object e))
   (cc:obj (append
     (list (cons "type" ty) (cons "handle" (cdr (assoc 5 d))) (cons "layer" (cdr (assoc 8 d)))
           (cons "color" (if (and c (/= c 256)) c "BYLAYER")) (cons "bbox" (cc:-bbox e)))
+    (if (member ty '("TEXT" "MTEXT" "MULTILEADER" "ATTDEF")) (list (cons "text" (cc:text e))))
     (cond
-      ((member ty '("TEXT" "MTEXT")) ; MTEXT dài: các nhóm 3 rồi nhóm 1
-       (list (cons "text" (apply 'strcat (mapcar 'cdr (vl-remove-if-not '(lambda (p) (member (car p) '(1 3))) d))))))
-      ((= ty "INSERT")
-       (list (cons "block" (cdr (assoc 2 d))) (cons "attributes" (if (= 1 (cdr (assoc 66 d))) (cc:-attribs e)))))
-      ((= ty "DIMENSION") (list (cons "measurement" (cdr (assoc 42 d)))))
+      ((= ty "INSERT") ; block động: tên thật là *U…, tên hiệu lực mới là tên người đặt
+       (list (cons "block" (cond ((cc:-try 'vla-get-EffectiveName (list o))) ((cdr (assoc 2 d)))))
+             (cons "name" (cdr (assoc 2 d)))
+             (cons "dynamic" (cc:-dynamic o))
+             (cons "attributes" (if (= 1 (cdr (assoc 66 d))) (cc:-attribs e)))))
+      ((= ty "DIMENSION") ; text: chữ ghi đè đang hiển thị (null nếu hiện đúng số đo)
+       (list (cons "measurement" (cdr (assoc 42 d))) (cons "text" (cc:text e))))
+      ((= ty "HATCH") (list (cons "pattern" (cdr (assoc 2 d))) (cons "area" (cc:-try 'vla-get-Area (list o)))))
+      ((= ty "CIRCLE") (list (cons "length" (vla-get-Circumference o)) (cons "area" (vla-get-Area o))))
+      ((= ty "ARC") (list (cons "length" (vla-get-ArcLength o))))
+      ((= ty "ACAD_TABLE")
+       (list (cons "rows" (vla-get-Rows o)) (cons "columns" (vla-get-Columns o)) (cons "cells" (cc:table e 30))))
       ((= ty "LWPOLYLINE")
-       (setq o (vlax-ename->vla-object e))
        (list (cons "closed" (cc:bool (= 1 (logand 1 (cdr (assoc 70 d))))))
              (cons "length" (vla-get-Length o)) (cons "area" (vla-get-Area o))))))))
 
-;;; (cc:selection limit) -> object : {total, items} các đối tượng chủ đang chọn — type, handle, layer, color, bbox; thêm text / block+attributes / measurement / closed+length+area tuỳ loại
+;;; (cc:selection limit) -> object : {total, items} các đối tượng chủ đang chọn — type, handle, layer, color, bbox; thêm text (chữ thuần) / block (tên hiệu lực)+name+dynamic+attributes / measurement+text (dim) / pattern+area (hatch) / rows+columns+cells (table) / closed+length+area tuỳ loại
 (defun cc:selection (limit / ss n i out)
   (setq ss (ssget "_I") n (if ss (sslength ss) 0) i 0)
   (while (< i (min n limit))

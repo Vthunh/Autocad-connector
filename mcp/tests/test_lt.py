@@ -169,6 +169,72 @@ def test_reads_comments_quotes_unicode(inst):
     assert run_ok(inst, code)["result"] == ['a;b"q"', "Phòng ngủ", 1]
 
 
+MTEXT = ("(entmakex (list '(0 . \"MTEXT\") '(100 . \"AcDbEntity\") '(100 . \"AcDbMText\")"
+         " '(10 0.0 0.0 0.0) '(40 . 250.0) '(41 . 0.0) (cons 1 {})))")
+
+
+def test_text_strips_mtext_codes(inst):
+    """C03 #4: chữ thuần, bỏ mã định dạng (mẫu lấy từ bản vẽ thật 2026.04.14_HP2.dwg)."""
+    cases = {
+        r'"\\pxqc;{\\fArial|b1|i0|c0|p34;NT3 - PHẦN PHỐI CẢNH}"': "NT3 - PHẦN PHỐI CẢNH",
+        r'"A\\PB"': "A\nB",
+        r'"{\\H1.5x;\\LTo} \\S1/2; \\\\ \\{x\\}"': "To 1/2 \\ {x}",
+        r'"45\\U+00B0"': "45°",
+    }
+    for lisp, want in cases.items():
+        assert run_ok(inst, f"(cc:text {MTEXT.format(lisp)})")["result"] == want, lisp
+    long = "CHỮ DÀI " * 80  # 640 ký tự: entget chỉ cho đoạn cuối ở nhóm 1
+    code = f'(setq e {MTEXT.format(chr(34) + "x" + chr(34))}) (vla-put-TextString (vlax-ename->vla-object e) "{long}") (cc:text e)'
+    assert run_ok(inst, code)["result"] == long
+    text = "(entmakex '((0 . \"TEXT\") (10 0.0 0.0 0.0) (40 . 250.0) (1 . \"45%%d %%c600 %%p5\")))"
+    assert run_ok(inst, f"(cc:text {text})")["result"] == "45° Ø600 ±5"
+
+
+def test_text_dim_override(inst):
+    """C03 #2: dim ghi đè chữ (đo 1000, ghi «40») — cc:text phải ra chữ đang hiển thị."""
+    dim = '(command-s "_.DIMLINEAR" "0,0" "1000,0" "500,500") (setq e (entlast))'
+    r = run_ok(inst, f'{dim} (list (cc:text e) (progn (vla-put-TextOverride (vlax-ename->vla-object e) "40") (cc:text e)))')
+    assert r["result"] == [None, "40"]
+    r = run_ok(inst, f'{dim} (vla-put-TextOverride (vlax-ename->vla-object e) "<> mm") (cc:text e)')
+    assert r["result"].startswith("1000") and r["result"].endswith(" mm")
+
+
+def test_selection_more_fields(inst):
+    """C03 #2–#5: get_selection đủ trường cho hatch, table, multileader, circle, dim ghi đè, block có thuộc tính."""
+    make = r"""
+(setq ms (vla-get-ModelSpace (vla-get-ActiveDocument (vlax-get-acad-object))))
+(setq pl (vlax-ename->vla-object (entmakex '((0 . "LWPOLYLINE") (100 . "AcDbEntity") (100 . "AcDbPolyline")
+          (90 . 4) (70 . 1) (10 0.0 0.0) (10 4000.0 0.0) (10 4000.0 6000.0) (10 0.0 6000.0)))))
+(setq h (vla-AddHatch ms 1 "SOLID" :vlax-true))
+(vla-AppendOuterLoop h (vlax-make-variant (vlax-safearray-fill (vlax-make-safearray vlax-vbObject '(0 . 0)) (list pl))))
+(vla-Evaluate h)
+(setq tb (vla-AddTable ms (vlax-3d-point 0.0 -3000.0 0.0) 3 2 500.0 2000.0))
+(vla-SetText tb 1 0 "KÝ HIỆU") (vla-SetText tb 1 1 "{\\LHỆ TỦ BẾP}")
+(setq ml (vla-AddMLeader ms (vlax-make-variant (vlax-safearray-fill (vlax-make-safearray vlax-vbDouble '(0 . 5))
+          '(0.0 0.0 0.0 500.0 500.0 0.0))) 0))
+(vla-put-TextString ml "GHẾ SOFA F.01")
+(entmakex '((0 . "CIRCLE") (10 9000.0 0.0 0.0) (40 . 100.0)))
+(command-s "_.DIMLINEAR" "0,0" "1000,0" "500,-500")
+(vla-put-TextOverride (vlax-ename->vla-object (entlast)) "40")
+(if (not (tblsearch "BLOCK" "CC-TAG"))
+  (progn (entmake '((0 . "BLOCK") (2 . "CC-TAG") (70 . 2) (10 0.0 0.0 0.0)))
+         (entmake '((0 . "ATTDEF") (10 0.0 0.0 0.0) (40 . 100.0) (1 . "D1") (3 . "Ma") (2 . "MA") (70 . 0)))
+         (entmake '((0 . "ENDBLK")))))
+(vla-InsertBlock ms (vlax-3d-point 9000.0 3000.0 0.0) "CC-TAG" 1.0 1.0 1.0 0.0)
+"""
+    run_ok(inst, make)
+    run_ok(inst, '(sssetfirst nil (ssget "_X"))')
+    items = {i["type"]: i for i in run_ok(inst, "(cc:selection 50)", undo=False)["result"]["items"]}
+    assert items["HATCH"]["pattern"] == "SOLID" and items["HATCH"]["area"] == 24000000.0
+    assert items["ACAD_TABLE"]["rows"] == 3 and items["ACAD_TABLE"]["columns"] == 2
+    assert items["ACAD_TABLE"]["cells"][1] == ["KÝ HIỆU", "HỆ TỦ BẾP"]
+    assert items["MULTILEADER"]["text"] == "GHẾ SOFA F.01"
+    assert round(items["CIRCLE"]["area"]) == 31416 and round(items["CIRCLE"]["length"]) == 628
+    assert items["DIMENSION"]["measurement"] == 1000.0 and items["DIMENSION"]["text"] == "40"
+    ins = items["INSERT"]
+    assert ins["block"] == "CC-TAG" and ins["name"] == "CC-TAG" and ins["attributes"] == {"MA": "D1"}
+
+
 def test_bool_is_json_false(inst):
     assert run_ok(inst, '(cc:obj (list (cons "y" (cc:bool 1)) (cons "n" (cc:bool nil))))')["result"] == {"y": True, "n": False}
 
