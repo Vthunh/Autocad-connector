@@ -1,6 +1,6 @@
 # Plan: C01 Claude đọc và vẽ trực tiếp trên bản vẽ AutoCAD LT đang mở (from intent.md / spec.md 67ba91c)
 
-Status: draft (2026-12-02). Requirement R1–R12 và Areas #1–12 là của `spec.md`.
+Status: accepted (2026-12-02); Task 1 đo xong, luật rẽ nhánh đã chốt theo `00_spike-cau-noi/ket-qua.md` § «Đo cho plan C01». Requirement R1–R12 và Areas #1–12 là của `spec.md`.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development
 > (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use
@@ -124,7 +124,7 @@ kèm quyết định theo luật dưới. Đo thời gian: 3 lượt, bỏ lư�
 - `owned_windows(hwnd) -> list[dict]` — `{"hwnd", "title", "cls"}` cửa sổ hiện có owner = hwnd.
 - `is_enabled(hwnd) -> bool`, `is_minimized(hwnd) -> bool`.
 - `list_instances() -> list[dict]` — lọc exe tên `acadlt.exe`/`acad.exe` (không phân biệt hoa thường), thêm `"busy": str | None`, `"minimized": bool`.
-- `busy_dialog(hwnd) -> str | None` — theo luật M4; trả tiêu đề hộp thoại, không tên thì `"(hộp thoại không tên)"`.
+- `busy_dialog(hwnd) -> str | None` — `is_enabled(hwnd)` True → `None` (M4); trả tiêu đề hộp thoại, không tên thì `"(hộp thoại không tên)"`.
 - `pick(instances: list[dict], pid: int | None) -> dict`.
 
 `pyproject.toml`: `requires-python = ">=3.10"`, deps `["mcp>=2.3,<3", "pillow>=11"]`, dev `pytest>=8`,
@@ -192,8 +192,9 @@ LT giả cho test: fixture `fake_lt` đặt `CC_JOBS_DIR=tmp_path`, monkeypatch 
 mỗi hàm công khai có **một dòng doc** dạng `;;; (cc:ten args) -> kiểu : mô tả` — Task 6 đọc các dòng này):
 - `(cc:run base)` — không doc công khai. Thứ tự: không có `<base>.lsp` → `(princ)`; `CMDACTIVE` ≠ 0 →
   kết quả `BUSY_COMMAND` (message = `CMDNAMES`), xoá job; đọc job (M5), `cc:*logs*` nil, lưu và đặt
-  `CMDECHO` 0, `vla-StartUndoMark` (+ luật M6a), `MILLISECS` đầu, `vl-catch-all-apply 'eval`, luật M6c,
-  `vla-EndUndoMark`, lỗi → `(command "_.U")` và `LISP_ERROR` với `vl-catch-all-error-message`; trả
+  `CMDECHO` 0, `vla-StartUndoMark`, `MILLISECS` đầu, `eval` dưới **`*error*` cục bộ** (M6c: `vl-catch-all-apply`
+  nuốt lỗi sau `command`): `*error*` gọi `vla-EndUndoMark`, `(command-s "_.U")`, ghi `LISP_ERROR` với
+  thông điệp lỗi, trả `*error*` cũ; thành công → `vla-EndUndoMark`, trả `*error*` cũ; trả
   `CMDECHO`; ghi `<base>.json.tmp` (`open … "w" "utf8"`), xoá `<base>.json` cũ nếu có, `vl-file-rename`;
   xoá job; `(princ)`.
   Object kết quả: `id`, `ok`, `protocol` (1), `version`, `product`, `dwgname`, `ms`, `logs`, và `result` hoặc `error` `{code, message}`.
@@ -210,9 +211,9 @@ mỗi hàm công khai có **một dòng doc** dạng `;;; (cc:ten args) -> kiể
 2. Có `acadlt.exe` đang chạy → in «Đóng mọi AutoCAD LT trước khi chạy check» và `exit 2`.
 3. `Start-Process` `-Exe` (mặc định đường dẫn LT 2027) `/nologo /t acadltiso.dwt`, giữ pid; chờ tới
    khi `uv run --directory mcp python -c "import acad_bridge as b; b.run('(cc:hello)', <pid>)"` thành công,
-   tối đa 120 s (theo M8); quá hạn → in hộp thoại đang chặn, tắt LT, `exit 1`.
+   tối đa 120 s (M8: ≈ 7 s); quá hạn → in hộp thoại đang chặn, tắt LT, `exit 1`.
 4. `$env:CC_TEST_PID = <pid>`; `uv run --directory mcp pytest -q -m lt`.
-5. Luôn (finally) tắt LT theo luật M8.
+5. Luôn (finally) gửi `(command "_.QUIT" "_Y")` (M8b), chờ tiến trình thoát tối đa 30 s, quá thì `Stop-Process`.
 
 `test_lt.py`: module-level `pytestmark = pytest.mark.lt`; fixture `pid` đọc `CC_TEST_PID`, thiếu →
 `pytest.skip("chỉ chạy qua scripts/check.ps1")`; pid không thuộc `list_instances()` → `pytest.fail`.
@@ -268,7 +269,8 @@ Helper `run_ok(code, pid)` gọi `acad_bridge.run` và **assert `dwgname` có tr
 
 **Interfaces — Consumes:** `acad_bridge.*`, các dòng `;;; (cc:` trong `lisp/*.lsp`. **Produces:**
 - `screen.capture(hwnd: int, width: int = 1024) -> bytes` — PNG; `width = min(width, 2048)`, giữ tỉ lệ;
-  `is_minimized` → `AcadError("MINIMIZED", "AutoCAD đang thu nhỏ; mở cửa sổ lên rồi gọi lại")`. Cách chụp theo M2.
+  `is_minimized` → `AcadError("MINIMIZED", "AutoCAD đang thu nhỏ; mở cửa sổ lên rồi gọi lại")`. Chụp bằng
+  `PrintWindow(hwnd, hdc, 2)` (`PW_RENDERFULLCONTENT`, M2) như `spike/shot.py`.
 - `server.py` (`MCPServer("autocad")`), tool:
   - `list_autocad() -> list[dict]` — pid, exe, title, busy, minimized.
   - `get_drawing_info(limit: int = 50, pid: int | None = None) -> dict` — `run(f"(cc:drawing-info {limit})")["result"]` + `dwgname`.
@@ -284,7 +286,9 @@ Helper `run_ok(code, pid)` gọi `acad_bridge.run` và **assert `dwgname` có tr
   thành JSON (luật R6 tóm tắt: alist khoá chuỗi → object); một nhóm undo, lỗi thì bản vẽ trở về như cũ;
   **đọc `insunits` trước khi vẽ, không giả định mm**; không `UNDO`, `SAVE`, `QSAVE`, `SAVEAS`, không mở hộp
   thoại, không vòng lặp vô hạn; trả tóm tắt, không đổ cả bản vẽ; `interactive=True` khi code chờ chủ
-  click/chọn/gõ — **báo chủ trước khi gọi**; job đã chạy thì không huỷ được; luôn kiểm `dwgname` trong kết quả; rủi ro M3.
+  click/chọn/gõ — **báo chủ trước khi gọi**; job đã chạy thì không huỷ được; luôn kiểm `dwgname` trong kết quả;
+  **kết thúc mọi lệnh đủ tham số, ưu tiên `command-s`/`entmake`/`vla-`** (lệnh bỏ dở làm LT treo chờ chủ, M6c');
+  rủi ro M3: chủ đang gõ dở ở dòng lệnh thì chữ đó có thể thành lệnh.
 - `snippets/dem-block.lsp`: đầu file `;; Đếm block reference theo tên trong model space.` / `;; args: (("prefix" . "D-")) lọc tên bắt đầu bằng prefix, bỏ trống = tất cả.`
   Trả object tên→số, cắt 50 tên, kèm `total`.
 - `.mcp.json`: `{"mcpServers": {"autocad": {"command": "uv", "args": ["run", "--directory", "mcp", "python", "server.py"]}}}`.
