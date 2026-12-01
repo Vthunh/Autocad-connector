@@ -229,6 +229,20 @@ def test_screenshot_png(inst):
     assert data[:4] == b"\x89PNG" and Image.open(io.BytesIO(data)).width <= 1024
 
 
+def test_extra_paren_is_error(inst):
+    """I-1: thừa ')' làm `read` bỏ im lặng phần code sau — phải báo lỗi, không báo ok."""
+    with pytest.raises(b.AcadError) as e:
+        b.run(f"(setq a 1)) {LINE}", inst["pid"])
+    assert e.value.code == "LISP_ERROR" and ")" in str(e.value)
+    assert count(inst) == 0
+
+
+def test_vla_object_without_handle(inst):
+    """I-5: kết quả là đối tượng VLA không có Handle (Application) không được làm treo trả lời."""
+    r = run_ok(inst, "(vlax-get-acad-object)", timeout=10)["result"]
+    assert isinstance(r, str) and "VLA-OBJECT" in r
+
+
 def test_cc_load(inst, tmp_path):
     f = tmp_path / "skill.lsp"
     f.write_text('; thư viện giả của skill\n(defun cc-test-f () "Phòng")\n', encoding="utf-8")

@@ -53,3 +53,15 @@ Chạy **qua chính cầu nối** (`acad_bridge.run`) trên LT 2027 thật do `c
 - Code của Claude **bỏ dở một lệnh** (`(command "_.LINE" "0,0")`): LISP treo chờ người nhập, job
   sau bị từ chối tới khi lệnh kết thúc (M6c').
 - LISP chạy lâu làm LT đứng hình; thời hạn chỉ ở phía Python.
+- Job chứa `*error*` bị Python từ chối (`BAD_JOB`), nhưng thư viện nạp bằng `cc:load` có thể đặt
+  `*error*` toàn cục: khi đó lỗi trong job mất đường lùi bản vẽ và không có trả lời (TIMEOUT).
+
+## Đã sửa sau review cuối C01 (mỗi mục có test)
+
+- Thừa `)`: `read` dừng sớm, phần code sau bị bỏ mà vẫn báo ok → mốc cuối `'cc:-eof`, thiếu mốc thì
+  `LISP_ERROR` (`test_extra_paren_is_error`).
+- Huỷ job đua với LT: LT nhận job bằng đổi tên `.lsp` → `.run`, Python huỷ bằng đổi tên `.lsp` →
+  `.cancelled`; `PermissionError` khi huỷ = LT đã lấy (`test_cancel_locked_job_counts_as_taken`).
+- Kết quả là đối tượng VLA không có Handle (Application) làm `cc:json` lỗi lúc ghi trả lời → TIMEOUT
+  sai; nay dựng JSON trước khi mở file, lỗi thì trả `BAD_RESULT` (`test_vla_object_without_handle`).
+- `logs` cũng bị cắt 20 000 ký tự (`test_truncates_big_logs`).

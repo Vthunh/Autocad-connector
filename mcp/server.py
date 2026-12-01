@@ -28,6 +28,7 @@ Luật:
   6 = m). Không giả định mm.
 - Kết thúc mọi lệnh đủ tham số; ưu tiên entmake / vla- / command-s. (command ...) bỏ dở làm AutoCAD
   treo chờ chủ nhập và chặn mọi lần gọi sau.
+- Không đặt hay định nghĩa *error* (bị từ chối BAD_JOB): connector dùng nó để lùi bản vẽ khi lỗi.
 - Không UNDO, U, SAVE, QSAVE, SAVEAS, không mở hộp thoại (alert, getfiled), không vòng lặp vô hạn
   (AutoCAD đứng hình; thời hạn 30 s chỉ ở phía MCP, không dừng được LISP đang chạy).
 - interactive=True khi code chờ chủ click/chọn/gõ (getpoint, entsel, ssget không lọc...): thời hạn

@@ -58,7 +58,10 @@
     ((= ty 'STR) (cc:-str x))
     ((= ty 'ENAME) (if (setq h (cdr (assoc 5 (entget x)))) (cc:-str h) "null"))
     ((= ty 'PICKSET) (strcat "{\"selection_count\":" (itoa (sslength x)) "}"))
-    ((= ty 'VLA-OBJECT) (cc:-str (vla-get-Handle x)))
+    ((= ty 'VLA-OBJECT) ; Application, Document... không có Handle
+     (cc:-str (if (vl-catch-all-error-p (setq h (vl-catch-all-apply 'vla-get-Handle (list x))))
+                (vl-princ-to-string x)
+                h)))
     ((= ty 'LIST)
      (cond
        ((not (vl-list-length x)) (strcat "[" (cc:json (car x)) "," (cc:json (cdr x)) "]")) ; cặp chấm
@@ -71,13 +74,18 @@
 
 (defun cc:-fail (msg) (setq cc:*fail* msg) (exit)) ; *error* của cc:run thay "quit / exit abort" bằng msg
 
-(defun cc:-read-file (path / f line s)
+;; Mốc cuối 'cc:-eof: thừa ")" làm `read` dừng sớm và bỏ im lặng phần code sau — mốc không còn
+;; ở cuối thì báo lỗi thay vì chạy nửa chương trình rồi báo ok.
+(defun cc:-read-file (path / f line s form)
   (if (not (setq f (open path "r" "utf8")))
     (cc:-fail (strcat "Không mở được " path)))
   (setq s "")
   (while (setq line (read-line f)) (setq s (strcat s line "\n")))
   (close f)
-  (read (strcat "(progn\n" s "\n)")))
+  (setq form (read (strcat "(progn\n" s "\n'cc:-eof)")))
+  (if (not (equal (last form) '(quote cc:-eof)))
+    (cc:-fail "Thừa dấu ) trong code: phần sau dấu ) thừa sẽ bị bỏ, không chạy gì"))
+  (reverse (cdr (reverse form))))
 
 ;;; (cc:load path) -> T : nạp file .lsp UTF-8 (vd. thư viện của skill công ty) mà không bị SECURELOAD chặn
 (defun cc:load (path) (eval (cc:-read-file path)) T)
@@ -95,15 +103,19 @@
 
 ;;; ---------- chạy job ----------
 
-(defun cc:-reply (base fields / tmp out f)
-  (setq tmp (strcat base ".json.tmp") out (strcat base ".json"))
+(defun cc:-reply (base fields / tmp out f head txt)
+  (setq tmp (strcat base ".json.tmp") out (strcat base ".json")
+        head (list (cons "id" (vl-filename-base base)) (cons "protocol" cc:*protocol*)
+                   (cons "version" cc:*version*) (cons "product" (getvar "PRODUCT"))
+                   (cons "dwgname" (getvar "DWGNAME"))))
+  ;; dựng JSON trước khi mở file: cc:json lỗi thì vẫn trả lời được, không để Python chờ tới TIMEOUT
+  (if (vl-catch-all-error-p (setq txt (vl-catch-all-apply 'cc:json (list (append head fields)))))
+    (setq txt (cc:json (append head (list (cons "ok" nil)
+                                          (list "error" (cons "code" "BAD_RESULT")
+                                                (cons "message" (strcat "Không chuyển được kết quả sang JSON: "
+                                                                        (vl-catch-all-error-message txt)))))))))
   (setq f (open tmp "w" "utf8"))
-  (write-line
-    (cc:json (append (list (cons "id" (vl-filename-base base)) (cons "protocol" cc:*protocol*)
-                           (cons "version" cc:*version*) (cons "product" (getvar "PRODUCT"))
-                           (cons "dwgname" (getvar "DWGNAME")))
-                     fields))
-    f)
+  (write-line txt f)
   (close f)
   (if (findfile out) (vl-file-delete out))
   (vl-file-rename tmp out)) ; Python chỉ thấy file .json khi đã ghi xong
@@ -120,17 +132,19 @@
       (vla-EndUndoMark cc:*doc*)
       (command-s "_.U"))) ; lùi đúng nhóm undo của job; nhóm rỗng không đụng việc trước của chủ (đo M6a)
   (setq *error* cc:*old-error*)
-  (vl-file-delete (strcat cc:*base* ".lsp"))
+  (vl-file-delete (strcat cc:*base* ".run"))
   (cc:-error-reply cc:*base* "LISP_ERROR" (if cc:*fail* cc:*fail* msg))
   (princ))
 
 ;; undo nil: job chỉ đọc, không mở nhóm undo — nhóm rỗng vẫn được ghi, U của chủ sẽ lùi nó
 ;; thay vì lùi việc Claude vẽ trước đó.
+;; Nhận job bằng đổi tên .lsp → .run (nguyên tử): Python huỷ bằng đổi tên .lsp → .cancelled, nên
+;; đúng một bên thắng — job đã huỷ không bao giờ chạy, job đã nhận thì Python biết là đã nhận.
 (defun cc:run (base undo / val)
   (cond
-    ((not (findfile (strcat base ".lsp"))) nil) ; Python đã huỷ job
+    ((not (vl-file-rename (strcat base ".lsp") (strcat base ".run"))) nil) ; Python đã huỷ job
     ((/= 0 (getvar "CMDACTIVE"))
-     (vl-file-delete (strcat base ".lsp"))
+     (vl-file-delete (strcat base ".run"))
      (cc:-error-reply base "BUSY_COMMAND"
        (strcat "AutoCAD đang chạy lệnh " (getvar "CMDNAMES") "; chờ chủ kết thúc lệnh rồi gọi lại")))
     (T
@@ -140,8 +154,8 @@
            *error* cc:-on-error)
      (if undo (vla-StartUndoMark cc:*doc*))
      (setq cc:*t0* (getvar "MILLISECS"))
-     (setq val (cc:-read-file (strcat base ".lsp")))
-     (vl-file-delete (strcat base ".lsp")) ; từ đây Python biết LT đã nhận job
+     (setq val (cc:-read-file (strcat base ".run")))
+     (vl-file-delete (strcat base ".run"))
      (setq val (eval val))
      (if undo (vla-EndUndoMark cc:*doc*))
      (setq *error* cc:*old-error*)

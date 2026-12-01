@@ -215,3 +215,32 @@ def test_send_failed():
     with pytest.raises(b.AcadError) as e:
         b.send_text(0, "x\n")
     assert e.value.code == "SEND_FAILED"
+
+
+# ---- Sửa sau review cuối ----
+
+def test_cancel_locked_job_counts_as_taken(monkeypatch, tmp_path):
+    """I-2: LT đang mở file job (không chia sẻ xoá) → os.replace ném PermissionError: coi như LT đã lấy."""
+    job = tmp_path / "a.lsp"
+    job.write_text("(+ 1 2)")
+
+    def locked(*a):
+        raise PermissionError("in use")
+    monkeypatch.setattr(b.os, "replace", locked)
+    assert b.cancel(job) is False
+
+
+@pytest.mark.parametrize("code", ["(defun *error* (m) (princ))", "(setq *ERROR* nil) (+ 1 2)"])
+def test_job_touching_error_handler_rejected(lt, code):
+    """I-3: job tự đặt *error* thì connector mất đường lùi bản vẽ và không trả lời."""
+    fake = lt("reply", ok(1))
+    with pytest.raises(b.AcadError) as e:
+        b.run(code)
+    assert e.value.code == "BAD_JOB" and fake.sent == []
+
+
+def test_truncates_big_logs(lt):
+    """I-4: logs cũng bị cắt như result."""
+    lt("reply", ok(1, logs=["x" * 50_000]))
+    r = b.run("(big)")
+    assert r["result"] == 1 and r["logs"]["truncated"] is True and len(r["logs"]["text"]) == 20_000

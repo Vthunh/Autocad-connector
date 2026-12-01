@@ -4,6 +4,7 @@ import ctypes
 import ctypes.wintypes as wt
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -189,7 +190,7 @@ def cancel(job: Path) -> bool:
     try:
         dead = job.with_suffix(".cancelled")
         os.replace(job, dead)
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):  # PermissionError: LT đang mở file job
         return False
     dead.unlink(missing_ok=True)
     return True
@@ -198,6 +199,9 @@ def cancel(job: Path) -> bool:
 def run(code: str, pid: int | None = None, timeout: float = 30, undo: bool = True) -> dict:
     """Chạy code AutoLISP trong bản vẽ đang hoạt động, trả object kết quả của cc:run.
     undo=True: mọi thay đổi trong một nhóm undo (một U xoá trọn); False cho job chỉ đọc."""
+    if re.search(r"\*error\*", code, re.IGNORECASE):
+        raise AcadError("BAD_JOB", "Không đặt hay định nghĩa *error* trong job: connector dùng nó để lùi "
+                        "bản vẽ khi lỗi và để trả kết quả. Bỏ *error* ra, connector đã tự xử lý lỗi")
     with _lock:
         inst = pick(list_instances(), pid)
         if inst["busy"]:
@@ -232,7 +236,8 @@ def run(code: str, pid: int | None = None, timeout: float = 30, undo: bool = Tru
     if not resp.get("ok"):
         err = resp.get("error") or {}
         raise AcadError(err.get("code", "LISP_ERROR"), err.get("message", ""))
-    s = json.dumps(resp.get("result"), ensure_ascii=False)
-    if len(s) > MAX_RESULT_CHARS:
-        resp["result"] = {"truncated": True, "chars": len(s), "text": s[:MAX_RESULT_CHARS]}
+    for key in ("result", "logs"):  # cc:log trong vòng lặp cũng đổ được cả bản vẽ
+        s = json.dumps(resp.get(key), ensure_ascii=False)
+        if len(s) > MAX_RESULT_CHARS:
+            resp[key] = {"truncated": True, "chars": len(s), "text": s[:MAX_RESULT_CHARS]}
     return resp
